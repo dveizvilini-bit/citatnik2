@@ -1,6 +1,7 @@
 import io
 import math
 import os
+import random
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFont
 
@@ -521,22 +522,114 @@ def _make_face_avatar(display_name: str, avatar_bytes: bytes | None, box_w: int,
     return face
 
 
-def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
-    """Template GIF with the author's avatar oval over the cat face, blush and caption on top."""
-    template = Image.open(HUMILIATION_TEMPLATE)
-    width, height = template.size
-    x0, y0 = int(width * FACE_BOX[0]), int(height * FACE_BOX[1])
-    x1, y1 = int(width * FACE_BOX[2]), int(height * FACE_BOX[3])
-    face = _make_face_avatar(display_name, avatar_bytes, x1 - x0, y1 - y0)
-    font = load_font("bold", max(18, int(width * 0.064)))
+HUMILIATION_TEMPLATES = [
+    ("boy_kisser.gif", [(0, FACE_BOX, True)]),
+    ("boy_kisser_dance.gif", [
+        (0, (0.159, 0.082, 0.659, 0.418), True),
+        (6, (0.159, 0.091, 0.673, 0.432), True),
+        (11, (0.191, 0.091, 0.691, 0.445), True),
+        (17, (0.173, 0.100, 0.682, 0.445), True),
+        (22, (0.191, 0.114, 0.736, 0.491), True),
+        (28, (0.236, 0.136, 0.782, 0.523), True),
+        (33, (0.250, 0.127, 0.795, 0.509), True),
+        (39, (0.236, 0.136, 0.782, 0.523), True),
+    ]),
+    ("boy_kisser_furry.gif", [
+        (0, (0.110, 0.123, 0.392, 0.358), True),
+        (12, (0.120, 0.123, 0.402, 0.369), True),
+        (25, (0.131, 0.134, 0.412, 0.380), True),
+        (37, (0.151, 0.157, 0.392, 0.392), True),
+        (49, (0.141, 0.168, 0.402, 0.436), True),
+        (61, (0.161, 0.190, 0.432, 0.470), True),
+        (74, (0.141, 0.179, 0.412, 0.447), True),
+        (86, (0.171, 0.201, 0.442, 0.481), True),
+    ]),
+]
 
+
+def _avatar_source(display_name: str, avatar_bytes: bytes | None, size: int = 512):
+    try:
+        if not avatar_bytes:
+            raise ValueError("no avatar")
+        return _cover_color_image(Image.open(io.BytesIO(avatar_bytes)).convert("RGB"), size, size).convert("RGBA")
+    except Exception:
+        img = Image.new("RGBA", (size, size), PLACEHOLDER_COLOR + (255,))
+        draw = ImageDraw.Draw(img)
+        name = display_name.lstrip("@").strip()
+        initials = "".join(part[0] for part in name.replace("_", " ").split()[:2]).upper() or "?"
+        font = load_font("bold", size // 3)
+        bbox = draw.textbbox((0, 0), initials, font=font)
+        draw.text(((size - (bbox[2] - bbox[0])) / 2 - bbox[0], (size - (bbox[3] - bbox[1])) / 2 - bbox[1]), initials, font=font, fill=PLACEHOLDER_FG + (255,))
+        return img
+
+
+def _finish_face(face):
+    box_w, box_h = face.size
+    mask = Image.new("L", (box_w, box_h), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, box_w - 1, box_h - 1], fill=255)
+    face.putalpha(ImageChops.multiply(face.split()[3], mask))
+    overlay = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    for cx in (int(box_w * 0.20), int(box_w * 0.80)):
+        cy = int(box_h * 0.68)
+        od.ellipse([cx - box_w // 12, cy - box_h // 22, cx + box_w // 12, cy + box_h // 22], fill=(255, 105, 150, 150))
+    face.alpha_composite(overlay)
+    return face
+
+
+def _track_box(track, frame_idx, width, height):
+    """Interpolated (x0, y0, x1, y1, visible) face box for a frame."""
+    def px(box):
+        return (int(box[0] * width), int(box[1] * height), int(box[2] * width), int(box[3] * height))
+    if frame_idx <= track[0][0]:
+        return (*px(track[0][1]), track[0][2])
+    if frame_idx >= track[-1][0]:
+        return (*px(track[-1][1]), track[-1][2])
+    for (i0, b0, v0), (i1, b1, v1) in zip(track, track[1:]):
+        if i0 <= frame_idx <= i1:
+            t = (frame_idx - i0) / (i1 - i0) if i1 > i0 else 0.0
+            if v0 and v1:
+                box = tuple(b0[k] + (b1[k] - b0[k]) * t for k in range(4))
+                return (*px(box), True)
+            if v0:
+                return (*px(b0), t < 0.5)
+            if v1:
+                return (*px(b1), t >= 0.5)
+            return (*px(b0), False)
+    return (*px(track[-1][1]), track[-1][2])
+
+
+def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None, template_name: str | None = None) -> io.BytesIO:
+    """Random boy-kisser template GIF: avatar oval tracks the cat face frame by frame,
+    with blush, and the caption on top."""
+    available = [
+        (name, track) for name, track in HUMILIATION_TEMPLATES
+        if os.path.exists(os.path.join(BASE_DIR, name)) and (template_name is None or name == template_name)
+    ]
+    if not available:
+        raise FileNotFoundError("no humiliation template found")
+    name, track = random.choice(available)
+    template = Image.open(os.path.join(BASE_DIR, name))
+    src_w, src_h = template.size
+    scale = max(1.0, 498 / src_w)
+    width, height = round(src_w * scale), round(src_h * scale)
+    font = load_font("bold", max(18, int(width * 0.064)))
+    source = _avatar_source(display_name, avatar_bytes, 512)
+
+    total = getattr(template, "n_frames", 1)
+    step = 2 if total > 60 else 1
     frames = []
     durations = []
     palette_source = None
-    for i in range(getattr(template, "n_frames", 1)):
+    for i in range(0, total, step):
         template.seek(i)
-        frame = template.convert("RGBA").copy()
-        frame.paste(face, (x0, y0), face)
+        frame = template.convert("RGBA")
+        if scale != 1.0:
+            frame = frame.resize((width, height), Image.NEAREST)
+        x0, y0, x1, y1, visible = _track_box(track, i, width, height)
+        if visible and x1 > x0 and y1 > y0:
+            face = _finish_face(_cover_color_image(source.convert("RGB"), x1 - x0, y1 - y0).convert("RGBA"))
+            frame.paste(face, (x0, y0), face)
         draw = ImageDraw.Draw(frame)
         tw = draw.textlength(HUMILIATION_TEXT, font=font)
         draw.text(
@@ -549,7 +642,7 @@ def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None) -> io.
             frames.append(palette_source)
         else:
             frames.append(rgb.quantize(colors=256, palette=palette_source))
-        durations.append(template.info.get("duration") or 100)
+        durations.append((template.info.get("duration") or 100) * step)
     out = io.BytesIO()
     frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
     out.seek(0)

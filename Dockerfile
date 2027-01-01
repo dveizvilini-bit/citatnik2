@@ -9,6 +9,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-co
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY bot.py meme.py boy_kisser.gif ./
+COPY bot.py meme.py boy_kisser.gif boy_kisser_dance.gif boy_kisser_furry.gif ./
 
 CMD ["python", "-u", "bot.py"]
