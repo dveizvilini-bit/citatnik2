@@ -1,0 +1,328 @@
+import asyncio
+import io
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.filters import CommandStart
+from aiogram.types import BufferedInputFile, Message
+from aiohttp import web
+from dotenv import load_dotenv
+
+from meme import render_meme, render_meme_animated, render_meme_dark
+
+load_dotenv()
+
+TOKEN = os.getenv("BOT_TOKEN", "").strip()
+LIGHT_TRIGGERS = {"ц", "c"}
+DARK_TRIGGERS = {"ц2", "c2"}
+
+
+_avatar_cache: dict[int, bytes | None] = {}
+
+
+async def fetch_avatar(bot: Bot, user_id: int) -> bytes | None:
+    if user_id in _avatar_cache:
+        return _avatar_cache[user_id]
+    result = await _fetch_avatar_uncached(bot, user_id)
+    _avatar_cache[user_id] = result
+    return result
+
+
+async def _fetch_avatar_uncached(bot: Bot, user_id: int) -> bytes | None:
+    try:
+        photos = await bot.get_user_profile_photos(user_id=user_id, limit=1)
+        logging.info("avatar for %s: total_count=%s", user_id, photos.total_count)
+        file_id = None
+        if photos.photos:
+            file_id = photos.photos[0][-1].file_id
+        else:
+            # Fallback: the photo attached to the chat/user object itself.
+            try:
+                chat = await bot.get_chat(user_id)
+                if chat.photo:
+                    file_id = chat.photo.big_file_id or chat.photo.small_file_id
+            except Exception:
+                logging.warning("avatar: get_chat(%s) failed", user_id, exc_info=True)
+        if not file_id:
+            return None
+        buf = io.BytesIO()
+        result = await bot.download(file_id, destination=buf)
+        data = (result or buf).getvalue()
+        logging.info("avatar for %s: downloaded %s bytes", user_id, len(data))
+        return data or None
+    except Exception:
+        logging.warning("avatar fetch failed for %s", user_id, exc_info=True)
+        return None
+
+
+def _ffmpeg_exe() -> str | None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        logging.warning("ffmpeg not found")
+    return ffmpeg
+
+
+def _run_ffmpeg(video_bytes: bytes, args: list[str], suffix: str) -> bytes | None:
+    ffmpeg = _ffmpeg_exe()
+    if not ffmpeg:
+        return None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "input.video")
+            dst = os.path.join(tmp, f"output{suffix}")
+            with open(src, "wb") as f:
+                f.write(video_bytes)
+            result = subprocess.run(
+                [ffmpeg, "-y", "-i", src, *args, dst],
+                capture_output=True,
+                timeout=30,
+            )
+            if result.returncode != 0 or not os.path.exists(dst):
+                logging.warning(
+                    "ffmpeg conversion failed: %s",
+                    result.stderr.decode("utf-8", errors="ignore")[-300:],
+                )
+                return None
+            with open(dst, "rb") as f:
+                return f.read() or None
+    except Exception:
+        logging.warning("ffmpeg conversion failed", exc_info=True)
+        return None
+
+
+def make_gif_from_video(video_bytes: bytes) -> bytes | None:
+    """Convert a video sticker / animation (WebM/MP4) to an animated GIF (max 6s)."""
+    return _run_ffmpeg(
+        video_bytes,
+        ["-vf", "fps=15,scale=512:-2", "-t", "6", "-loop", "0"],
+        ".gif",
+    )
+
+
+def make_poster_from_video(video_bytes: bytes) -> bytes | None:
+    """Extract the first frame of a video as PNG, to embed in the card."""
+    return _run_ffmpeg(
+        video_bytes,
+        ["-frames:v", "1", "-vf", "scale=512:-2"],
+        ".png",
+    )
+
+
+def extract_video_frames(video_bytes: bytes, fps: int = 10, max_seconds: int = 3) -> list[bytes]:
+    """Extract PNG frames from a video sticker / animation via ffmpeg."""
+    ffmpeg = _ffmpeg_exe()
+    if not ffmpeg:
+        return []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "input.video")
+            pattern = os.path.join(tmp, "frame%03d.png")
+            with open(src, "wb") as f:
+                f.write(video_bytes)
+            result = subprocess.run(
+                [ffmpeg, "-y", "-i", src, "-vf", f"fps={fps},scale=512:-2", "-t", str(max_seconds), pattern],
+                capture_output=True,
+                timeout=30,
+            )
+            if result.returncode != 0:
+                logging.warning(
+                    "ffmpeg frame extraction failed: %s",
+                    result.stderr.decode("utf-8", errors="ignore")[-300:],
+                )
+                return []
+            frames = []
+            for name in sorted(os.listdir(tmp)):
+                if name.startswith("frame") and name.endswith(".png"):
+                    with open(os.path.join(tmp, name), "rb") as f:
+                        frames.append(f.read())
+            return frames
+    except Exception:
+        logging.warning("video frame extraction failed", exc_info=True)
+        return []
+
+
+async def download_file_bytes(bot: Bot, file_id: str) -> bytes | None:
+    try:
+        buf = io.BytesIO()
+        result = await bot.download(file_id, destination=buf)
+        return (result or buf).getvalue() or None
+    except Exception:
+        logging.warning("file download failed: %s", file_id, exc_info=True)
+        return None
+
+
+def author_display_name(message: Message) -> tuple[str, int | None]:
+    """Return (name shown under the quote, id used to fetch the avatar)."""
+    quoted = message.reply_to_message
+    if quoted.from_user:
+        user = quoted.from_user
+        if user.username:
+            return f"@{user.username}", user.id
+        return " ".join(p for p in [user.first_name, user.last_name] if p), user.id
+    if quoted.sender_chat:
+        return quoted.sender_chat.title or "Групповой чат", quoted.sender_chat.id
+    return "Неизвестный автор", None
+
+
+router = Router()
+
+
+@router.message(CommandStart())
+async def cmd_start(message: Message):
+    await message.answer(
+        "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
+        "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
+        "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен."
+    )
+
+
+@router.message(F.text)
+async def maybe_make_meme(message: Message, bot: Bot):
+    trigger = message.text.strip().lower()
+    if trigger in DARK_TRIGGERS:
+        render = render_meme_dark
+        dark = True
+    elif trigger in LIGHT_TRIGGERS:
+        render = render_meme
+        dark = False
+    else:
+        return
+    quoted = message.reply_to_message
+    if quoted is None:
+        return
+    quote_text = (quoted.text or quoted.caption or "").strip()
+    content_file_id = None
+    content_kind = None
+    send_content_after = False
+    video_bytes = None
+    if quoted.sticker:
+        content_file_id = quoted.sticker.file_id
+        content_kind = "sticker"
+        if quoted.sticker.is_video:
+            # Converted to a GIF below and sent after the card.
+            send_content_after = True  # fallback: original sticker if conversion fails
+    elif quoted.animation:
+        content_file_id = quoted.animation.file_id
+        content_kind = "animation"
+        send_content_after = True  # fallback: original animation if GIF conversion fails
+    elif quoted.video:
+        content_file_id = quoted.video.file_id
+        content_kind = "video"
+        send_content_after = True  # fallback: original video if GIF conversion fails
+    elif quoted.video_note:
+        content_file_id = quoted.video_note.file_id
+        content_kind = "video_note"
+        send_content_after = True  # fallback: original video note if animated card fails
+    elif quoted.photo:
+        content_file_id = quoted.photo[-1].file_id
+        content_kind = "photo"
+    logging.info("trigger=%s content_kind=%s has_file=%s", trigger, content_kind, bool(content_file_id))
+    if not quote_text and not content_file_id:
+        await message.reply("Ответь «ц» на текстовое сообщение, фото или стикер.")
+        return
+
+    content_bytes = None
+    if content_file_id:
+        if content_kind in ("animation", "video", "video_note") or (content_kind == "sticker" and quoted.sticker and quoted.sticker.is_video):
+            video_bytes = await download_file_bytes(bot, content_file_id)
+        elif content_kind == "sticker" and quoted.sticker and quoted.sticker.is_animated:
+            # Lottie (.tgs) stickers cannot be embedded; send the original after the card.
+            send_content_after = True
+        else:
+            content_bytes = await download_file_bytes(bot, content_file_id)
+            if content_bytes is None:
+                send_content_after = True
+
+    display_name, author_id = author_display_name(message)
+    avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+    if video_bytes:
+        # Preferred path: one animated GIF card with the video playing inside it.
+        try:
+            frames = await asyncio.to_thread(extract_video_frames, video_bytes)
+            logging.info("extracted %s frames for %s", len(frames), content_kind)
+            if frames:
+                gif_card = await asyncio.to_thread(
+                    render_meme_animated, quote_text, display_name, avatar_bytes, frames, dark, content_kind == "video_note"
+                )
+                await bot.send_animation(
+                    message.chat.id,
+                    BufferedInputFile(gif_card.getvalue(), filename="quote.gif"),
+                    message_thread_id=message.message_thread_id,
+                    reply_to_message_id=message.message_id,
+                )
+                logging.info("sent animated card for %s", content_kind)
+                return
+        except Exception:
+            logging.warning("animated card failed, falling back to static card + gif", exc_info=True)
+    if video_bytes and content_bytes is None:
+        # Animated path failed or was skipped: poster frame fills the card instead of text.
+        content_bytes = await asyncio.to_thread(make_poster_from_video, video_bytes)
+    try:
+        image = render(quote_text, display_name, avatar_bytes, content_bytes, circle_content=(content_kind == "video_note"))
+    except Exception:
+        logging.exception("Failed to render meme")
+        await message.reply("Не получилось сделать картинку, попробуй ещё раз.")
+        return
+
+    await message.reply_photo(
+        photo=BufferedInputFile(image.getvalue(), filename="quote.png")
+    )
+    sent_content = False
+    if video_bytes:
+        gif_bytes = await asyncio.to_thread(make_gif_from_video, video_bytes)
+        if gif_bytes:
+            try:
+                await bot.send_animation(
+                    message.chat.id,
+                    BufferedInputFile(gif_bytes, filename="sticker.gif"),
+                    message_thread_id=message.message_thread_id,
+                )
+                sent_content = True
+            except Exception:
+                logging.warning("failed to send gif sticker", exc_info=True)
+    if not sent_content and send_content_after and content_file_id:
+        try:
+            if content_kind == "sticker":
+                await bot.send_sticker(message.chat.id, content_file_id, message_thread_id=message.message_thread_id)
+            elif content_kind == "animation":
+                await bot.send_animation(message.chat.id, content_file_id, message_thread_id=message.message_thread_id)
+            elif content_kind == "video":
+                await bot.send_video(message.chat.id, content_file_id, message_thread_id=message.message_thread_id)
+            elif content_kind == "video_note":
+                await bot.send_video_note(message.chat.id, content_file_id, message_thread_id=message.message_thread_id)
+            elif content_kind == "photo":
+                await bot.send_photo(message.chat.id, content_file_id, message_thread_id=message.message_thread_id)
+        except Exception:
+            logging.warning("failed to send original %s after card", content_kind, exc_info=True)
+
+
+async def health_server(port: int):
+    app = web.Application()
+    app.router.add_get("/", lambda request: web.Response(text="ok"))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", port).start()
+    logging.info("Health server listening on port %s", port)
+
+
+async def main():
+    if not TOKEN:
+        sys.exit("Не задан BOT_TOKEN. Создай бота у @BotFather и положи токен в .env (см. .env.example)")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    bot = Bot(token=TOKEN)
+    dp = Dispatcher()
+    dp.include_router(router)
+    port = int(os.getenv("PORT", "0") or 0)
+    if port:
+        asyncio.create_task(health_server(port))
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
