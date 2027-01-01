@@ -601,12 +601,12 @@ def _track_box(track, frame_idx, width, height):
     return (*px(track[-1][1]), track[-1][2])
 
 
-def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None, template_name: str | None = None) -> io.BytesIO:
+def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None, template_name: str | None = None, only_photos: bool = False) -> io.BytesIO:
     """Random boy-kisser template GIF: avatar oval tracks the cat face frame by frame,
     with blush, and the caption on top."""
     available = [
         (name, track, with_text) for name, track, with_text in HUMILIATION_TEMPLATES
-        if os.path.exists(os.path.join(BASE_DIR, name)) and (template_name is None or name == template_name)
+        if os.path.exists(os.path.join(BASE_DIR, name)) and (template_name is None or name == template_name) and (not only_photos or name.startswith("humiliate_"))
     ]
     if not available:
         raise FileNotFoundError("no humiliation template found")

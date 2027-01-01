@@ -22,6 +22,7 @@ LIGHT_TRIGGERS = {"ц", "c"}
 DARK_TRIGGERS = {"ц2", "c2"}
 NEWSPAPER_TRIGGERS = {"ц4", "c4"}
 HUMILIATE_TRIGGERS = {"унизить"}
+HUMILIATE2_TRIGGERS = {"унизить 2", "унизить2"}
 ROFL_TRIGGERS = {"клоун": "clown", "котик": "cat", "сигма": "sigma", "плакса": "cry", "няша": "nyasha"}
 
 
@@ -181,7 +182,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
@@ -190,8 +191,14 @@ async def maybe_make_meme(message: Message, bot: Bot):
     trigger = message.text.strip().lower()
     newspaper = False
     humiliate = False
+    humiliate2 = False
     rofl_kind = ROFL_TRIGGERS.get(trigger)
     if rofl_kind:
+        render = render_meme
+        dark = False
+    elif trigger in HUMILIATE2_TRIGGERS:
+        humiliate = True
+        humiliate2 = True
         render = render_meme
         dark = False
     elif trigger in HUMILIATE_TRIGGERS:
@@ -229,7 +236,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
         display_name, author_id = author_display_name(message)
         avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
         try:
-            gif_bytes = await asyncio.to_thread(render_humiliation_gif, display_name, avatar_bytes)
+            gif_bytes = await asyncio.to_thread(render_humiliation_gif, display_name, avatar_bytes, None, humiliate2)
         except Exception:
             logging.exception("Failed to render humiliation gif")
             await message.reply("Не получилось сделать гифку.")
