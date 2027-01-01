@@ -26,6 +26,7 @@ DARK_TRIGGERS = {"ц2", "c2"}
 NEWSPAPER_TRIGGERS = {"ц4", "c4"}
 HUMILIATE_TRIGGERS = {"унизить"}
 HUMILIATE2_TRIGGERS = {"унизить 2", "унизить2"}
+OWNER_LIMIT_COMMANDS = {"лимит+", "лимит сброс", "лимит"}
 ROFL_TRIGGERS = {"клоун": "clown", "котик": "cat", "сигма": "sigma", "плакса": "cry", "няша": "nyasha"}
 THEATRE_TRIGGER = "я гей"
 BOTTLE_TRIGGERS = {"бутылка"}
@@ -169,6 +170,7 @@ AI_PER_USER_LIMIT = 2
 AI_WINDOW_SECONDS = 24 * 60 * 60
 OWNER_ID = int(os.getenv("OWNER_ID", "0") or 0)
 _ai_request_times: dict[int, list[float]] = {}
+_ai_bonus: dict[int, int] = {}
 
 
 def _ai_limit_exceeded(user_id: int | None) -> bool:
@@ -177,12 +179,36 @@ def _ai_limit_exceeded(user_id: int | None) -> bool:
     now = time.monotonic()
     times = [t for t in _ai_request_times.get(user_id, []) if now - t < AI_WINDOW_SECONDS]
     _ai_request_times[user_id] = times
-    return len(times) >= AI_PER_USER_LIMIT
+    return len(times) >= AI_PER_USER_LIMIT + _ai_bonus.get(user_id, 0)
 
 
 def _record_ai_request(user_id: int | None):
     if user_id is not None and user_id != OWNER_ID:
         _ai_request_times.setdefault(user_id, []).append(time.monotonic())
+
+
+def _ai_effective_limit(user_id: int) -> int:
+    return AI_PER_USER_LIMIT + _ai_bonus.get(user_id, 0)
+
+
+def _ai_add_bonus(user_id: int, amount: int = 1):
+    _ai_bonus[user_id] = _ai_bonus.get(user_id, 0) + amount
+
+
+def _ai_reset(user_id: int | None = None):
+    if user_id is None:
+        _ai_request_times.clear()
+        _ai_bonus.clear()
+    else:
+        _ai_request_times.pop(user_id, None)
+        _ai_bonus.pop(user_id, None)
+
+
+def _ai_remaining(user_id: int) -> int:
+    now = time.monotonic()
+    times = [t for t in _ai_request_times.get(user_id, []) if now - t < AI_WINDOW_SECONDS]
+    _ai_request_times[user_id] = times
+    return max(0, _ai_effective_limit(user_id) - len(times))
 
 
 AGGRESSIVE_PHRASES = [
@@ -305,6 +331,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
     humiliate = False
     humiliate2 = False
     bottle = False
+    owner_limit_cmd = None
     theatre = trigger == THEATRE_TRIGGER
     rofl_kind = ROFL_TRIGGERS.get(trigger)
     if theatre:
@@ -320,6 +347,10 @@ async def maybe_make_meme(message: Message, bot: Bot):
     elif trigger in HUMILIATE2_TRIGGERS:
         humiliate = True
         humiliate2 = True
+        render = render_meme
+        dark = False
+    elif trigger in OWNER_LIMIT_COMMANDS:
+        owner_limit_cmd = trigger
         render = render_meme
         dark = False
     elif trigger in HUMILIATE_TRIGGERS:
@@ -343,6 +374,36 @@ async def maybe_make_meme(message: Message, bot: Bot):
             reply_text = await aggressive_reply_text(quoted_text, message.text.strip(), user_id=message.from_user.id if message.from_user else (message.sender_chat.id if message.sender_chat else None))
             await message.reply(reply_text, parse_mode="Markdown" if "```" in reply_text else None)
         return
+    if owner_limit_cmd:
+        if not (message.from_user and OWNER_ID and message.from_user.id == OWNER_ID):
+            return
+        target_id = None
+        target_name = None
+        if message.reply_to_message is not None and message.reply_to_message.from_user is not None:
+            target_user = message.reply_to_message.from_user
+            target_id = target_user.id
+            target_name = f"@{target_user.username}" if target_user.username else target_user.first_name
+        if owner_limit_cmd == "лимит+":
+            if target_id is None:
+                await message.reply("Ответь этой командой на сообщение пользователя, которому повысить лимит.")
+                return
+            _ai_add_bonus(target_id, 1)
+            await message.reply(f"Лимит повышен: у {target_name} теперь {_ai_effective_limit(target_id)} ИИ-запроса(ов) в сутки.")
+        elif owner_limit_cmd == "лимит сброс":
+            if target_id is None:
+                _ai_reset(None)
+                await message.reply("Лимиты сброшены для всех пользователей.")
+            else:
+                _ai_reset(target_id)
+                await message.reply(f"Лимит сброшен для {target_name}: снова {AI_PER_USER_LIMIT} ИИ-запроса(ов) в сутки.")
+        elif target_id is None:
+            await message.reply(f"Лимит ИИ: {AI_PER_USER_LIMIT} запроса в сутки на пользователя, владелец — без лимита.")
+        elif target_id == OWNER_ID:
+            await message.reply(f"{target_name}: без лимита (владелец).")
+        else:
+            await message.reply(f"{target_name}: осталось {_ai_remaining(target_id)} из {_ai_effective_limit(target_id)} ИИ-запросов сегодня.")
+        return
+
     if theatre:
         if message.from_user:
             user = message.from_user
