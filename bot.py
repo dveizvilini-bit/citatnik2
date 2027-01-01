@@ -21,7 +21,7 @@ import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_bottle_gif, render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
+from meme import render_bottle_gif, render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_prank_gif, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
 
 load_dotenv()
 
@@ -38,6 +38,7 @@ RAID_TRIGGER = "рейд"
 BOTTLE_TRIGGERS = {"бутылка"}
 SOLDER_TRIGGERS = {"паяльник"}
 SLAP_TRIGGERS = {"шлепок", "шлёпок"}
+PRANK_TRIGGERS = {"краш", "пранк"}
 WHATSNEW_TRIGGERS = {"что нового", "новости", "обновления"}
 REPORT_TRIGGERS = {"отчет", "отчёт", "статистика"}
 WHATS_NEW_TEXT = (
@@ -383,6 +384,11 @@ async def web_search(query: str) -> str:
     return "\n".join(lines)
 
 
+def _wants_code(user_text: str) -> bool:
+    t = user_text.lower()
+    return any(cue in t for cue in ("код", "code", "функци", "программ", "скрипт", "script", "напиши на", "python", "java", "javascript", "php", "sql"))
+
+
 def _looks_like_russian_short(text: str) -> bool:
     if len(text.split()) > 10:
         return False
@@ -432,7 +438,7 @@ async def aggressive_reply_text(quoted_text: str | None, user_text: str, user_id
                     data = await resp.json()
             parts = data["candidates"][0]["content"]["parts"]
             text = " ".join(part.get("text", "") for part in parts).strip().strip("\"'\u201c\u201d")
-            if "```" in text:
+            if "```" in text and _wants_code(user_text):
                 return text[:3500]
             text = " ".join(text.split())
             if text and not use_search and not _looks_like_russian_short(text):
@@ -451,7 +457,7 @@ async def aggressive_reply_text(quoted_text: str | None, user_text: str, user_id
                         data = await resp.json()
                 parts = data["candidates"][0]["content"]["parts"]
                 text = " ".join(part.get("text", "") for part in parts).strip().strip("\"'\u201c\u201d")
-                if "```" in text:
+                if "```" in text and _wants_code(user_text):
                     logging.info("Gemini reply used model=gemini-3.1-flash-lite user=%s", user_id)
                     return text[:3500]
                 text = " ".join(text.split())
@@ -515,7 +521,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «краш»/«пранк» — фейковый краш с вылетающей мордой. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
@@ -528,6 +534,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
     bottle = False
     solder = False
     slap = False
+    prank = False
     owner_limit_cmd = None
     theatre = trigger == THEATRE_TRIGGER
     raid = trigger == RAID_TRIGGER
@@ -555,6 +562,10 @@ async def maybe_make_meme(message: Message, bot: Bot):
         dark = False
     elif trigger in SLAP_TRIGGERS:
         slap = True
+        render = render_meme
+        dark = False
+    elif trigger in PRANK_TRIGGERS:
+        prank = True
         render = render_meme
         dark = False
     elif trigger in BOTTLE_TRIGGERS:
@@ -703,6 +714,18 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply("Не получилось сделать гифку.")
             return
         await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="slap.gif"))
+        return
+
+    if prank:
+        display_name, author_id = author_display_name(message)
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_prank_gif, display_name, avatar_bytes)
+        except Exception:
+            logging.exception("Failed to render prank gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="prank.gif"))
         return
 
     if bottle:
