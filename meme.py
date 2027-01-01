@@ -1009,3 +1009,68 @@ def render_slap_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO
     out.seek(0)
     return out
 
+
+def render_magic_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Magic-photo prank: innocuous static photo first, then the avatar rushes
+    fullscreen with glitch flashes, loops back to the innocent photo."""
+    size = 640
+    source = _avatar_source(display_name, avatar_bytes, 640).convert("RGB")
+
+    def zoomed(scale):
+        resized = source.resize((scale, scale), Image.LANCZOS)
+        if scale >= size:
+            left = (scale - size) // 2
+            return resized.crop((left, left, left + size, left + size))
+        canvas = Image.new("RGB", (size, size), (255, 255, 255))
+        canvas.paste(resized, ((size - scale) // 2, (size - scale) // 2))
+        return canvas
+
+    rgb_frames = []
+    durations = []
+    for i in range(24):
+        if i < 8:
+            frame = zoomed(300)
+            d = ImageDraw.Draw(frame)
+            m = (size - 300) // 2
+            d.rectangle([m, m, size - m - 1, size - m - 1], outline=(120, 120, 120), width=3)
+            caption_font = load_font("bold", 30)
+            caption = "это фото или гифка?"
+            tw = d.textlength(caption, font=caption_font)
+            d.text(((size - tw) / 2, m - 42), caption, font=caption_font, fill=(20, 20, 20))
+            durations.append(100)
+        elif i < 16:
+            scale = int(300 * (1.45 ** (i - 7)))
+            frame = zoomed(scale)
+            glitched = frame.copy()
+            for band_y in range(0, size, 72):
+                offset = ((i * 41 + band_y * 13) % 25) - 12
+                band = frame.crop((0, band_y, size, min(size, band_y + 72)))
+                glitched.paste(band, (offset, band_y))
+            frame = glitched
+            durations.append(70)
+        elif i < 20:
+            frame = zoomed(1600)
+            if i % 2 == 1:
+                from PIL import ImageOps
+                frame = ImageOps.invert(frame)
+            d = ImageDraw.Draw(frame)
+            font = load_font("bold", 96)
+            text = "БУ!"
+            tw = d.textlength(text, font=font)
+            d.text(((size - tw) / 2, 30), text, font=font, fill=(255, 40, 40), stroke_width=4, stroke_fill=(255, 255, 255))
+            durations.append(90)
+        else:
+            frame = zoomed(300)
+            d = ImageDraw.Draw(frame)
+            m = (size - 300) // 2
+            d.rectangle([m, m, size - m - 1, size - m - 1], outline=(120, 120, 120), width=3)
+            durations.append(120)
+        rgb_frames.append(frame)
+
+    palette_source = rgb_frames[14].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+    frames = [f.quantize(colors=256, palette=palette_source) if idx else palette_source for idx, f in enumerate(rgb_frames)]
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
