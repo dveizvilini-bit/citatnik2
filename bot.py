@@ -13,7 +13,7 @@ from aiogram.types import BufferedInputFile, Message
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_theatre_gif
+from meme import render_bottle_gif, render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_theatre_gif
 
 load_dotenv()
 
@@ -25,6 +25,7 @@ HUMILIATE_TRIGGERS = {"унизить"}
 HUMILIATE2_TRIGGERS = {"унизить 2", "унизить2"}
 ROFL_TRIGGERS = {"клоун": "clown", "котик": "cat", "сигма": "sigma", "плакса": "cry", "няша": "nyasha"}
 THEATRE_TRIGGER = "я гей"
+BOTTLE_TRIGGERS = {"бутылка"}
 
 
 _avatar_cache: dict[int, bytes | None] = {}
@@ -183,7 +184,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «бутылка» — аватарка автора прыгает на бутылке. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
@@ -193,12 +194,17 @@ async def maybe_make_meme(message: Message, bot: Bot):
     newspaper = False
     humiliate = False
     humiliate2 = False
+    bottle = False
     theatre = trigger == THEATRE_TRIGGER
     rofl_kind = ROFL_TRIGGERS.get(trigger)
     if theatre:
         render = render_meme
         dark = False
     elif rofl_kind:
+        render = render_meme
+        dark = False
+    elif trigger in BOTTLE_TRIGGERS:
+        bottle = True
         render = render_meme
         dark = False
     elif trigger in HUMILIATE2_TRIGGERS:
@@ -246,6 +252,18 @@ async def maybe_make_meme(message: Message, bot: Bot):
     quoted = message.reply_to_message
     if quoted is None:
         return
+    if bottle:
+        display_name, author_id = author_display_name(message)
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_bottle_gif, display_name, avatar_bytes)
+        except Exception:
+            logging.exception("Failed to render bottle gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="bottle.gif"))
+        return
+
     if rofl_kind:
         display_name, author_id = author_display_name(message)
         avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None

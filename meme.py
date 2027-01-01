@@ -837,3 +837,57 @@ def render_theatre_gif(display_name: str, avatar_bytes: bytes | None, message_te
     frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
     out.seek(0)
     return out
+
+
+BOTTLE_TEMPLATE = os.path.join(BASE_DIR, "bottle.webp")
+
+
+def _keyout_white(img):
+    img = img.convert("RGBA")
+    r, g, b, _a = img.split()
+    min_ch = ImageChops.darker(ImageChops.darker(r, g), b)
+    alpha = ImageChops.invert(min_ch).point(lambda v: min(255, v * 6))
+    img.putalpha(alpha)
+    return img
+
+
+def render_bottle_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Author's avatar bouncing on a small wine bottle, as a looping GIF."""
+    size = 640
+    bottle_src = _keyout_white(Image.open(BOTTLE_TEMPLATE))
+    bottle_h = int(size * 0.66)
+    bottle_w = round(bottle_src.width * bottle_h / bottle_src.height)
+    bottle = bottle_src.resize((bottle_w, bottle_h), Image.LANCZOS)
+    bottle_x = (size - bottle_w) // 2
+    bottle_y = size - 20 - bottle_h
+
+    avatar_d = int(size * 0.41)
+    avatar_img = _avatar_source(display_name, avatar_bytes, 512).resize((avatar_d, avatar_d), Image.LANCZOS)
+
+    base = Image.new("RGB", (size, size), (255, 255, 255))
+    shadow = ImageDraw.Draw(base)
+    shadow.ellipse([size // 2 - 110, size - 38, size // 2 + 110, size - 14], fill=(205, 205, 205))
+
+    center_x = size // 2
+    base_center_y = bottle_y + avatar_d // 2 - int(avatar_d * 0.13)
+    frames = []
+    durations = []
+    palette_source = None
+    frame_count = 16
+    for i in range(frame_count):
+        phase = i / frame_count
+        hop = abs(math.sin(math.pi * phase * 2)) ** 0.85
+        center_y = base_center_y - int(size * 0.10 * hop)
+        frame = base.copy()
+        frame.paste(bottle, (bottle_x, bottle_y), bottle)
+        frame.paste(avatar_img, (center_x - avatar_d // 2, center_y - avatar_d // 2))
+        if palette_source is None:
+            palette_source = frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+            frames.append(palette_source)
+        else:
+            frames.append(frame.quantize(colors=256, palette=palette_source))
+        durations.append(75)
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
