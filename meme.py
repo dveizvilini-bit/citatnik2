@@ -891,3 +891,120 @@ def render_bottle_gif(display_name: str, avatar_bytes: bytes | None) -> io.Bytes
     frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
     out.seek(0)
     return out
+
+
+SOLDER_TEMPLATE = os.path.join(BASE_DIR, "soldering_iron.png")
+SLAP_TEMPLATE = os.path.join(BASE_DIR, "slap_hand.gif")
+
+
+def _keyout_green(img):
+    img = img.convert("RGBA")
+    r, g, b, a = img.split()
+    excess = ImageChops.subtract(g, ImageChops.lighter(r, b))
+    green_alpha = ImageChops.invert(excess).point(lambda v: min(255, v * 3))
+    img.putalpha(ImageChops.multiply(a, green_alpha))
+    return img
+
+
+def render_solder_gif(quoted_display: str, quoted_avatar: bytes | None, sender_display: str, sender_avatar: bytes | None) -> io.BytesIO:
+    """Left: quoted author's avatar (victim). Right: replier's avatar. Soldering iron
+    between them jabs toward the left avatar with sparks on contact."""
+    width, height = 960, 640
+    avatar_d = 290
+    left_box = (36, 175, 36 + avatar_d, 175 + avatar_d)
+    right_box = (width - 36 - avatar_d, 175, width - 36, 175 + avatar_d)
+
+    base = Image.new("RGB", (width, height), (255, 255, 255))
+    draw = ImageDraw.Draw(base)
+    for box, disp, av in ((left_box, quoted_display, quoted_avatar), (right_box, sender_display, sender_avatar)):
+        av_img = _avatar_source(disp, av, 512).resize((avatar_d, avatar_d), Image.LANCZOS)
+        base.paste(av_img, (box[0], box[1]))
+        draw.rectangle([box[0], box[1], box[2] - 1, box[3] - 1], outline=(90, 90, 90), width=3)
+
+    iron_src = Image.open(SOLDER_TEMPLATE).convert("RGBA")
+    iron_w = 360
+    iron_h = round(iron_w * iron_src.height / iron_src.width)
+    iron = iron_src.resize((iron_w, iron_h), Image.LANCZOS)
+    tip_rel = (0.063, 0.545)
+    center_y = (left_box[1] + left_box[3]) // 2
+    iron_base_x = left_box[2] - int(iron_w * tip_rel[0]) + 18
+    iron_base_y = center_y - int(iron_h * tip_rel[1])
+
+    frames = []
+    durations = []
+    palette_source = None
+    frame_count = 16
+    for i in range(frame_count):
+        phase = i / frame_count
+        jab = 0.5 - 0.5 * math.cos(2 * math.pi * phase * 2)
+        iron_x = iron_base_x - int(22 * jab)
+        frame = base.copy()
+        frame.paste(iron, (iron_x, iron_base_y), iron)
+        if jab > 0.75:
+            tip_x = iron_x + int(iron_w * tip_rel[0])
+            tip_y = iron_base_y + int(iron_h * tip_rel[1])
+            sd = ImageDraw.Draw(frame)
+            glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            gd = ImageDraw.Draw(glow)
+            gr = int(26 * jab)
+            gd.ellipse([tip_x - gr, tip_y - gr, tip_x + gr, tip_y + gr], fill=(255, 180, 60, 130))
+            frame = Image.alpha_composite(frame.convert("RGBA"), glow).convert("RGB")
+            sd = ImageDraw.Draw(frame)
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+                sd.line([(tip_x, tip_y), (tip_x + dx * 30, tip_y + dy * 30)], fill=(255, 140, 0), width=3)
+        if palette_source is None:
+            palette_source = frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+            frames.append(palette_source)
+        else:
+            frames.append(frame.quantize(colors=256, palette=palette_source))
+        durations.append(75)
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
+
+def render_slap_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Quoted author's avatar full-frame, with the slap-hand sticker animated over its lower part."""
+    size = 640
+    avatar = _avatar_source(display_name, avatar_bytes, size).convert("RGB")
+    sticker = Image.open(SLAP_TEMPLATE)
+    total = getattr(sticker, "n_frames", 1)
+
+    # Union bbox of the hand across all frames (after green keying), so the
+    # hand keeps its motion while the green screen is removed.
+    union = None
+    for i in range(total):
+        sticker.seek(i)
+        bbox = _keyout_green(sticker.convert("RGBA")).split()[3].getbbox()
+        if bbox:
+            union = bbox if union is None else (
+                min(union[0], bbox[0]), min(union[1], bbox[1]),
+                max(union[2], bbox[2]), max(union[3], bbox[3]),
+            )
+    if union is None:
+        raise ValueError("empty slap sticker")
+    hand_w = int(size * 0.75)
+    hand_h = round(hand_w * (union[3] - union[1]) / (union[2] - union[0]))
+    hand_x = (size - hand_w) // 2
+    hand_y = size - hand_h + 10
+
+    step = 2 if total > 60 else 1
+    frames = []
+    durations = []
+    palette_source = None
+    for i in range(0, total, step):
+        sticker.seek(i)
+        hand = _keyout_green(sticker.convert("RGBA")).crop(union).resize((hand_w, hand_h), Image.LANCZOS)
+        frame = avatar.copy()
+        frame.paste(hand, (hand_x, hand_y), hand)
+        if palette_source is None:
+            palette_source = frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+            frames.append(palette_source)
+        else:
+            frames.append(frame.quantize(colors=256, palette=palette_source))
+        durations.append((sticker.info.get("duration") or 100) * step)
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out

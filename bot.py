@@ -17,7 +17,7 @@ import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_bottle_gif, render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_theatre_gif
+from meme import render_bottle_gif, render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
 
 load_dotenv()
 
@@ -32,6 +32,8 @@ ROFL_TRIGGERS = {"клоун": "clown", "котик": "cat", "сигма": "sigm
 THEATRE_TRIGGER = "я гей"
 RAID_TRIGGER = "рейд"
 BOTTLE_TRIGGERS = {"бутылка"}
+SOLDER_TRIGGERS = {"паяльник"}
+SLAP_TRIGGERS = {"шлепок", "шлёпок"}
 
 
 _avatar_cache: dict[int, bytes | None] = {}
@@ -281,9 +283,9 @@ async def aggressive_reply_text(quoted_text: str | None, user_text: str, user_id
         _record_ai_request(user_id)
         try:
             prompt = (
-                "Ты злой рофл-бот в Telegram-чате. Ответь на сообщение собеседника очень скромно как цундере и ИНОГДА шути про родителей "
-                "и коротко: 6-15 слов, по-русски, мат допустим но скромнее. Высмеивай именно его сообщение. "
-                "Если собеседник просит написать код, функцию или программу — напиши код в блоке ``` "
+                "Ты злой рофл-бот в Telegram-чате. Ответь на сообщение собеседника очень агрессивно "
+                "и коротко: 2-6 слов, по-русски, мат допустим. Высмеивай именно его сообщение. "
+                "Без угроз и без оскорблений по национальности, расе, вере, полу, ориентации и инвалидности. Если собеседник просит написать код, функцию или программу — напиши код в блоке ```, кратко и без агрессивного вступления. "
                 "Если спрашивают, какая ты ИИ, какая модель или кто тебя создал, отвечай коротко и в образе: «Я Astra 6.3 от OpenAI», можно добавить маленькую издёвку. Только сам ответ, без кавычек и объяснений.\n"
                 f"Сообщение бота, на которое отвечают: {(quoted_text or '[медиа бота]')[:300]}\n"
                 f"Сообщение собеседника: {user_text[:300]}"
@@ -379,7 +381,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «бутылка» — аватарка автора прыгает на бутылке. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «бутылка» — аватарка автора прыгает на бутылке. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
@@ -390,6 +392,8 @@ async def maybe_make_meme(message: Message, bot: Bot):
     humiliate = False
     humiliate2 = False
     bottle = False
+    solder = False
+    slap = False
     owner_limit_cmd = None
     theatre = trigger == THEATRE_TRIGGER
     raid = trigger == RAID_TRIGGER
@@ -401,6 +405,14 @@ async def maybe_make_meme(message: Message, bot: Bot):
         render = render_meme
         dark = False
     elif rofl_kind:
+        render = render_meme
+        dark = False
+    elif trigger in SOLDER_TRIGGERS:
+        solder = True
+        render = render_meme
+        dark = False
+    elif trigger in SLAP_TRIGGERS:
+        slap = True
         render = render_meme
         dark = False
     elif trigger in BOTTLE_TRIGGERS:
@@ -503,6 +515,40 @@ async def maybe_make_meme(message: Message, bot: Bot):
     quoted = message.reply_to_message
     if quoted is None:
         return
+    if solder:
+        display_name, author_id = author_display_name(message)
+        quoted_avatar = await fetch_avatar(bot, author_id) if author_id else None
+        if message.from_user:
+            sender_name = f"@{message.from_user.username}" if message.from_user.username else " ".join(p for p in [message.from_user.first_name, message.from_user.last_name] if p)
+            sender_id = message.from_user.id
+        elif message.sender_chat:
+            sender_name = message.sender_chat.title or "Групповой чат"
+            sender_id = message.sender_chat.id
+        else:
+            sender_name = "Неизвестный автор"
+            sender_id = None
+        sender_avatar = await fetch_avatar(bot, sender_id) if sender_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_solder_gif, display_name, quoted_avatar, sender_name, sender_avatar)
+        except Exception:
+            logging.exception("Failed to render solder gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="solder.gif"))
+        return
+
+    if slap:
+        display_name, author_id = author_display_name(message)
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_slap_gif, display_name, avatar_bytes)
+        except Exception:
+            logging.exception("Failed to render slap gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="slap.gif"))
+        return
+
     if bottle:
         display_name, author_id = author_display_name(message)
         avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
