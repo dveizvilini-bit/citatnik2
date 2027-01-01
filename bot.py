@@ -13,7 +13,7 @@ from aiogram.types import BufferedInputFile, Message
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image
+from meme import render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_theatre_gif
 
 load_dotenv()
 
@@ -24,6 +24,7 @@ NEWSPAPER_TRIGGERS = {"ц4", "c4"}
 HUMILIATE_TRIGGERS = {"унизить"}
 HUMILIATE2_TRIGGERS = {"унизить 2", "унизить2"}
 ROFL_TRIGGERS = {"клоун": "clown", "котик": "cat", "сигма": "sigma", "плакса": "cry", "няша": "nyasha"}
+THEATRE_TRIGGER = "я гей"
 
 
 _avatar_cache: dict[int, bytes | None] = {}
@@ -182,7 +183,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
@@ -192,8 +193,12 @@ async def maybe_make_meme(message: Message, bot: Bot):
     newspaper = False
     humiliate = False
     humiliate2 = False
+    theatre = trigger == THEATRE_TRIGGER
     rofl_kind = ROFL_TRIGGERS.get(trigger)
-    if rofl_kind:
+    if theatre:
+        render = render_meme
+        dark = False
+    elif rofl_kind:
         render = render_meme
         dark = False
     elif trigger in HUMILIATE2_TRIGGERS:
@@ -217,6 +222,27 @@ async def maybe_make_meme(message: Message, bot: Bot):
         dark = False
     else:
         return
+    if theatre:
+        if message.from_user:
+            user = message.from_user
+            display_name = f"@{user.username}" if user.username else " ".join(p for p in [user.first_name, user.last_name] if p)
+            author_id = user.id
+        elif message.sender_chat:
+            display_name = message.sender_chat.title or "Групповой чат"
+            author_id = message.sender_chat.id
+        else:
+            display_name = "Неизвестный автор"
+            author_id = None
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_theatre_gif, display_name, avatar_bytes, message.text.strip())
+        except Exception:
+            logging.exception("Failed to render theatre gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="theatre.gif"))
+        return
+
     quoted = message.reply_to_message
     if quoted is None:
         return

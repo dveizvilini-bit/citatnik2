@@ -770,3 +770,70 @@ def render_rofl_image(kind: str, display_name: str, avatar_bytes: bytes | None) 
     img.convert("RGB").save(out, format="PNG")
     out.seek(0)
     return out
+
+
+THEATRE_TEMPLATE = os.path.join(BASE_DIR, "theatre_audience.gif")
+# Projection screen area in the template, as fractions of width/height.
+THEATRE_SCREEN = (0.14, 0.06, 0.86, 0.48)
+
+
+def _stage_insert(display_name: str, avatar_bytes: bytes | None, message_text: str, width: int, height: int):
+    insert = Image.new("RGBA", (width, height), (245, 245, 245, 255))
+    draw = ImageDraw.Draw(insert)
+    draw.rectangle([0, 0, width - 1, height - 1], outline=(120, 120, 120, 255), width=3)
+    pad = int(height * 0.14)
+    avatar_d = int(height * 0.62)
+    avatar_img = _avatar_source(display_name, avatar_bytes, 256).resize((avatar_d, avatar_d), Image.LANCZOS)
+    mask = Image.new("L", (avatar_d, avatar_d), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, avatar_d - 1, avatar_d - 1], fill=255)
+    avatar_img.putalpha(ImageChops.multiply(avatar_img.split()[3], mask))
+    insert.paste(avatar_img, (pad, (height - avatar_d) // 2), avatar_img)
+
+    text_x = pad + avatar_d + int(height * 0.14)
+    text_w = width - text_x - pad
+    name = display_name.strip() or "Неизвестный автор"
+    name_size = int(height * 0.21)
+    name_font = load_font("bold", name_size)
+    while name_size > 10 and draw.textlength(name, font=name_font) > text_w:
+        name_size -= 2
+        name_font = load_font("bold", name_size)
+    draw.text((text_x, int(height * 0.16)), name, font=name_font, fill=(60, 60, 60, 255))
+
+    msg = " ".join(message_text.split()).strip()
+    msg_size = int(height * 0.36)
+    msg_font = load_font("bold", msg_size)
+    while msg_size > 10 and draw.textlength(msg, font=msg_font) > text_w:
+        msg_size -= 2
+        msg_font = load_font("bold", msg_size)
+    draw.text((text_x, int(height * 0.44)), msg, font=msg_font, fill=(15, 15, 15, 255))
+    return insert
+
+
+def render_theatre_gif(display_name: str, avatar_bytes: bytes | None, message_text: str) -> io.BytesIO:
+    """Theatre template with the sender's message projected on the big screen."""
+    template = Image.open(THEATRE_TEMPLATE)
+    width, height = template.size
+    sx0, sy0 = int(width * THEATRE_SCREEN[0]), int(height * THEATRE_SCREEN[1])
+    sx1, sy1 = int(width * THEATRE_SCREEN[2]), int(height * THEATRE_SCREEN[3])
+    insert = _stage_insert(display_name, avatar_bytes, message_text, sx1 - sx0, sy1 - sy0)
+
+    total = getattr(template, "n_frames", 1)
+    step = 2 if total > 60 else 1
+    frames = []
+    durations = []
+    palette_source = None
+    for i in range(0, total, step):
+        template.seek(i)
+        frame = template.convert("RGBA").copy()
+        frame.paste(insert, (sx0, sy0))
+        rgb = frame.convert("RGB")
+        if palette_source is None:
+            palette_source = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+            frames.append(palette_source)
+        else:
+            frames.append(rgb.quantize(colors=256, palette=palette_source))
+        durations.append((template.info.get("duration") or 100) * step)
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
