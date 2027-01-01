@@ -1008,3 +1008,4 @@ def render_slap_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO
     frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
     out.seek(0)
     return out
+
