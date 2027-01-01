@@ -1,4 +1,5 @@
 import io
+import math
 import os
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFont
@@ -41,6 +42,27 @@ FONT_CANDIDATES = {
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+    ],
+    "serif": [
+        r"C:\Windows\Fonts\times.ttf",
+        os.path.join(FONT_DIR, "DejaVuSerif.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
+    ],
+    "serif_bold": [
+        r"C:\Windows\Fonts\timesbd.ttf",
+        os.path.join(FONT_DIR, "DejaVuSerif-Bold.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+    ],
+    "serif_italic": [
+        r"C:\Windows\Fonts\timesi.ttf",
+        os.path.join(FONT_DIR, "DejaVuSerif-Italic.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf",
     ],
 }
 
@@ -187,17 +209,17 @@ def wrap_text(draw, text, font, emoji_font, max_width):
     return lines
 
 
-def fit_quote(draw, text, max_height=360):
+def fit_quote(draw, text, max_height=360, font_kind="regular"):
     size = 58
     while size > 26:
-        font = load_font("regular", size)
+        font = load_font(font_kind, size)
         emoji_info = load_emoji_font(size)
         lines = wrap_text(draw, text, font, emoji_info[0], TEXT_WIDTH)
         line_height = int(size * 1.35)
         if len(lines) * line_height <= max_height:
             return font, emoji_info, lines, line_height
         size -= 4
-    font = load_font("regular", size)
+    font = load_font(font_kind, size)
     emoji_info = load_emoji_font(size)
     lines = wrap_text(draw, text, font, emoji_info[0], TEXT_WIDTH)
     # Last resort: keep as many lines as fit and mark the cut with an ellipsis.
@@ -284,10 +306,28 @@ def apply_right_fade(image):
     image.paste(Image.new("RGB", (AVATAR_WIDTH, HEIGHT), (0, 0, 0)), (0, 0), mask)
 
 
-def _render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None, dark: bool = False, content_bytes: bytes | None = None, circle_content: bool = False, return_layout: bool = False):
+def draw_newspaper_header(draw, center_x):
+    font = load_font("serif_bold", 44)
+    title = "ЦИТАТНИК"
+    w = draw.textlength(title, font=font)
+    draw.text((center_x - w / 2, 48), title, font=font, fill=(60, 48, 32))
+    draw.line([(TEXT_LEFT, 108), (TEXT_RIGHT, 108)], fill=(60, 48, 32), width=2)
+    draw.line([(TEXT_LEFT, 115), (TEXT_RIGHT, 115)], fill=(60, 48, 32), width=1)
+
+
+def draw_newspaper_frame(draw):
+    draw.rectangle([14, 14, WIDTH - 15, HEIGHT - 15], outline=(60, 48, 32), width=2)
+    draw.rectangle([22, 22, WIDTH - 23, HEIGHT - 23], outline=(60, 48, 32), width=1)
+
+
+def _render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None, dark: bool = False, content_bytes: bytes | None = None, circle_content: bool = False, newspaper: bool = False, return_layout: bool = False):
     bg_color = (0, 0, 0) if dark else BG_COLOR
     text_color = (245, 245, 245) if dark else TEXT_COLOR
     signature_color = (170, 170, 170) if dark else SIGNATURE_COLOR
+    if newspaper:
+        bg_color = (243, 234, 216)
+        text_color = (35, 30, 22)
+        signature_color = (95, 82, 62)
     text_center_x = (AVATAR_WIDTH + 40 + WIDTH - 40) // 2 if dark else TEXT_CENTER_X
     avatar_x = 0 if dark else WIDTH - AVATAR_WIDTH
 
@@ -303,6 +343,8 @@ def _render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None,
         draw_placeholder(draw, display_name, avatar_x)
     if dark:
         apply_right_fade(image)
+    if newspaper:
+        draw_newspaper_header(draw, text_center_x)
 
     quote = " ".join(quote_text.split()).strip()
     content_image = decode_content_image(content_bytes)
@@ -312,19 +354,19 @@ def _render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None,
         # Layout: quote text (if any), then the photo/sticker at a readable
         # size, then the signature.
         if quote:
-            font, emoji_info, lines, line_height = fit_quote(draw, quote, max_height=170)
+            font, emoji_info, lines, line_height = fit_quote(draw, quote, max_height=120 if newspaper else 170, font_kind="serif" if newspaper else "regular")
             text_h = len(lines) * line_height
-            fitted = fit_content_image(content_image, 600, 250)
+            fitted = fit_content_image(content_image, 600, 200 if newspaper else 250)
             gap = 18
         else:
             font, emoji_info, lines, line_height = load_font("regular", 58), load_emoji_font(58), [], 78
             text_h = 0
-            fitted = fit_content_image(content_image, 600, 430)
+            fitted = fit_content_image(content_image, 600, 360 if newspaper else 430)
             gap = 0
         if circle_content:
             fitted = apply_circle_mask(fitted)
         block_h = text_h + gap + fitted.height + 14 + 48
-        y = (HEIGHT - block_h) // 2
+        y = max(145, (HEIGHT - block_h) // 2) if newspaper else (HEIGHT - block_h) // 2
         for line in lines:
             w = measure_width(draw, line, font, emoji_info[0])
             draw_text_line(draw, line, text_center_x - w / 2, y, font, emoji_info, text_color)
@@ -335,9 +377,9 @@ def _render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None,
         image.paste(fitted, (content_x, content_y), fitted)
         sig_y = content_y + fitted.height + 14
     else:
-        font, emoji_info, lines, line_height = fit_quote(draw, quote)
+        font, emoji_info, lines, line_height = fit_quote(draw, quote, max_height=260 if newspaper else 360, font_kind="serif" if newspaper else "regular")
         block_height = len(lines) * line_height
-        y = (HEIGHT - block_height) // 2 - 30
+        y = max(150, (HEIGHT - block_height) // 2 - 30) if newspaper else (HEIGHT - block_height) // 2 - 30
         for line in lines:
             w = measure_width(draw, line, font, emoji_info[0])
             draw_text_line(draw, line, text_center_x - w / 2, y, font, emoji_info, text_color)
@@ -346,15 +388,17 @@ def _render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None,
 
     signature = f"— {display_name.strip()} —"
     sig_size = 34
-    sig_font = load_font("italic", sig_size)
+    sig_font = load_font("serif_italic" if newspaper else "italic", sig_size)
     sig_emoji = load_emoji_font(sig_size)
     # Shrink the signature if a long name does not fit the text area.
     while measure_width(draw, signature, sig_font, sig_emoji[0]) > TEXT_WIDTH and sig_size > 20:
         sig_size -= 2
-        sig_font = load_font("italic", sig_size)
+        sig_font = load_font("serif_italic" if newspaper else "italic", sig_size)
         sig_emoji = load_emoji_font(sig_size)
     w = measure_width(draw, signature, sig_font, sig_emoji[0])
     draw_text_line(draw, signature, text_center_x - w / 2, sig_y, sig_font, sig_emoji, signature_color)
+    if newspaper:
+        draw_newspaper_frame(draw)
 
     out = io.BytesIO()
     image.save(out, format="PNG")
@@ -364,7 +408,7 @@ def _render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None,
     return out
 
 
-def render_meme_animated(quote_text: str, display_name: str, avatar_bytes: bytes | None, frame_bytes_list: list[bytes], dark: bool = False, circle_content: bool = False, fps: int = 10) -> io.BytesIO:
+def render_meme_animated(quote_text: str, display_name: str, avatar_bytes: bytes | None, frame_bytes_list: list[bytes], dark: bool = False, circle_content: bool = False, newspaper: bool = False, fps: int = 10) -> io.BytesIO:
     """Animated variant: quote content (video/GIF frames) animates inside the card.
 
     The static card is rendered once with a transparent placeholder, then each
@@ -380,7 +424,7 @@ def render_meme_animated(quote_text: str, display_name: str, avatar_bytes: bytes
     Image.new("RGBA", first.size, (0, 0, 0, 0)).save(dummy, format="PNG")
     base_bytes, layout = _render_meme(
         quote_text, display_name, avatar_bytes, dark=dark,
-        content_bytes=dummy.getvalue(), circle_content=circle_content, return_layout=True,
+        content_bytes=dummy.getvalue(), circle_content=circle_content, newspaper=newspaper, return_layout=True,
     )
     if layout is None:
         raise ValueError("no content layout")
@@ -423,3 +467,210 @@ def render_meme(quote_text: str, display_name: str, avatar_bytes: bytes | None, 
 def render_meme_dark(quote_text: str, display_name: str, avatar_bytes: bytes | None, content_bytes: bytes | None = None, circle_content: bool = False) -> io.BytesIO:
     """Dark mirrored card: avatar on the left fading into black, quote on the right."""
     return _render_meme(quote_text, display_name, avatar_bytes, dark=True, content_bytes=content_bytes, circle_content=circle_content)
+
+
+def render_meme_newspaper(quote_text: str, display_name: str, avatar_bytes: bytes | None, content_bytes: bytes | None = None, circle_content: bool = False) -> io.BytesIO:
+    """Newspaper card: masthead, serif quote on paper, avatar right, author below."""
+    return _render_meme(quote_text, display_name, avatar_bytes, dark=False, content_bytes=content_bytes, circle_content=circle_content, newspaper=True)
+
+
+HUMILIATION_TEMPLATE = os.path.join(BASE_DIR, "boy_kisser.gif")
+HUMILIATION_TEXT = "я милый фембойчик :3"
+# Face oval of the cat in the template, as fractions of width/height.
+FACE_BOX = (0.096, 0.104, 0.904, 0.711)
+
+
+def _cover_color_image(image, width, height):
+    target_ratio = width / height
+    img_ratio = image.width / image.height
+    if img_ratio > target_ratio:
+        new_width = int(image.height * target_ratio)
+        left = (image.width - new_width) // 2
+        image = image.crop((left, 0, left + new_width, image.height))
+    elif img_ratio < target_ratio:
+        new_height = int(image.width / target_ratio)
+        top = int((image.height - new_height) * 0.25)
+        image = image.crop((0, top, image.width, top + new_height))
+    return image.resize((width, height), Image.LANCZOS)
+
+
+def _make_face_avatar(display_name: str, avatar_bytes: bytes | None, box_w: int, box_h: int):
+    try:
+        if not avatar_bytes:
+            raise ValueError("no avatar")
+        face = _cover_color_image(Image.open(io.BytesIO(avatar_bytes)).convert("RGB"), box_w, box_h).convert("RGBA")
+    except Exception:
+        face = Image.new("RGBA", (box_w, box_h), PLACEHOLDER_COLOR + (255,))
+        draw = ImageDraw.Draw(face)
+        name = display_name.lstrip("@").strip()
+        initials = "".join(part[0] for part in name.replace("_", " ").split()[:2]).upper() or "?"
+        font = load_font("bold", max(24, box_h // 3))
+        bbox = draw.textbbox((0, 0), initials, font=font)
+        draw.text(((box_w - (bbox[2] - bbox[0])) / 2 - bbox[0], (box_h - (bbox[3] - bbox[1])) / 2 - bbox[1]), initials, font=font, fill=PLACEHOLDER_FG + (255,))
+    # Circular/oval crop to the cat face shape
+    mask = Image.new("L", (box_w, box_h), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, box_w - 1, box_h - 1], fill=255)
+    face.putalpha(ImageChops.multiply(face.split()[3], mask))
+    # Blush on both cheeks
+    overlay = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    for cx in (int(box_w * 0.20), int(box_w * 0.80)):
+        cy = int(box_h * 0.68)
+        od.ellipse([cx - box_w // 12, cy - box_h // 22, cx + box_w // 12, cy + box_h // 22], fill=(255, 105, 150, 150))
+    face.alpha_composite(overlay)
+    return face
+
+
+def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Template GIF with the author's avatar oval over the cat face, blush and caption on top."""
+    template = Image.open(HUMILIATION_TEMPLATE)
+    width, height = template.size
+    x0, y0 = int(width * FACE_BOX[0]), int(height * FACE_BOX[1])
+    x1, y1 = int(width * FACE_BOX[2]), int(height * FACE_BOX[3])
+    face = _make_face_avatar(display_name, avatar_bytes, x1 - x0, y1 - y0)
+    font = load_font("bold", max(18, int(width * 0.064)))
+
+    frames = []
+    durations = []
+    palette_source = None
+    for i in range(getattr(template, "n_frames", 1)):
+        template.seek(i)
+        frame = template.convert("RGBA").copy()
+        frame.paste(face, (x0, y0), face)
+        draw = ImageDraw.Draw(frame)
+        tw = draw.textlength(HUMILIATION_TEXT, font=font)
+        draw.text(
+            ((width - tw) / 2, int(height * 0.012)), HUMILIATION_TEXT,
+            font=font, fill=(255, 105, 180, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255),
+        )
+        rgb = frame.convert("RGB")
+        if palette_source is None:
+            palette_source = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+            frames.append(palette_source)
+        else:
+            frames.append(rgb.quantize(colors=256, palette=palette_source))
+        durations.append(template.info.get("duration") or 100)
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
+
+ROFL_TITLES = {
+    "clown": ("я клоун :3", (255, 90, 90, 255)),
+    "cat": ("я котик :3", (255, 160, 90, 255)),
+    "sigma": ("я сигма :3", (255, 255, 255, 255)),
+    "cry": ("я плакса :3", (130, 205, 255, 255)),
+    "nyasha": ("я няша :3", (255, 105, 180, 255)),
+}
+
+
+def _avatar_square(display_name: str, avatar_bytes: bytes | None, size: int = 640):
+    try:
+        if not avatar_bytes:
+            raise ValueError("no avatar")
+        return _cover_color_image(Image.open(io.BytesIO(avatar_bytes)).convert("RGB"), size, size).convert("RGBA")
+    except Exception:
+        img = Image.new("RGBA", (size, size), PLACEHOLDER_COLOR + (255,))
+        draw = ImageDraw.Draw(img)
+        name = display_name.lstrip("@").strip()
+        initials = "".join(part[0] for part in name.replace("_", " ").split()[:2]).upper() or "?"
+        font = load_font("bold", size // 3)
+        bbox = draw.textbbox((0, 0), initials, font=font)
+        draw.text(((size - (bbox[2] - bbox[0])) / 2 - bbox[0], (size - (bbox[3] - bbox[1])) / 2 - bbox[1]), initials, font=font, fill=PLACEHOLDER_FG + (255,))
+        return img
+
+
+def _draw_heart(draw, cx, cy, s, fill):
+    pts = []
+    for deg in range(0, 360, 8):
+        t = math.radians(deg)
+        x = 16 * math.sin(t) ** 3
+        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+        pts.append((cx + x * s / 16, cy - y * s / 16))
+    draw.polygon(pts, fill=fill)
+
+
+def _draw_sparkle(draw, cx, cy, s, fill):
+    draw.polygon(
+        [(cx, cy - s), (cx + s // 4, cy - s // 4), (cx + s, cy), (cx + s // 4, cy + s // 4),
+         (cx, cy + s), (cx - s // 4, cy + s // 4), (cx - s, cy), (cx - s // 4, cy - s // 4)],
+        fill=fill,
+    )
+
+
+def render_rofl_image(kind: str, display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Square funny picture: author's avatar with drawn accessories and a caption."""
+    size = 640
+    img = _avatar_square(display_name, avatar_bytes, size)
+    overlay = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+
+    if kind == "clown":
+        rainbow = [(255, 60, 60, 255), (255, 150, 40, 255), (255, 220, 60, 255), (80, 200, 90, 255), (70, 140, 255, 255), (170, 100, 255, 255)]
+        for i, color in enumerate(rainbow):
+            fx = 0.10 + 0.80 * i / (len(rainbow) - 1)
+            fy = 0.26 - 0.13 * math.sin(math.pi * i / (len(rainbow) - 1))
+            r = int(size * 0.11)
+            d.ellipse([fx * size - r, fy * size - r, fx * size + r, fy * size + r], fill=color)
+        for fx in (0.07, 0.93):
+            r = int(size * 0.12)
+            d.ellipse([fx * size - r, 0.40 * size - r, fx * size + r, 0.40 * size + r], fill=rainbow[0] if fx < 0.5 else rainbow[-1])
+        r = int(size * 0.075)
+        d.ellipse([0.5 * size - r, 0.60 * size - r, 0.5 * size + r, 0.60 * size + r], fill=(255, 40, 40, 255))
+        d.arc([0.38 * size, 0.60 * size, 0.62 * size, 0.82 * size], start=15, end=165, fill=(220, 40, 40, 255), width=max(4, size // 80))
+    elif kind == "cat":
+        for left in (True, False):
+            if left:
+                ear = [(0.03 * size, 0.30 * size), (0.15 * size, 0.03 * size), (0.35 * size, 0.24 * size)]
+                inner = [(0.10 * size, 0.24 * size), (0.16 * size, 0.11 * size), (0.27 * size, 0.22 * size)]
+            else:
+                ear = [(0.97 * size, 0.30 * size), (0.85 * size, 0.03 * size), (0.65 * size, 0.24 * size)]
+                inner = [(0.90 * size, 0.24 * size), (0.84 * size, 0.11 * size), (0.73 * size, 0.22 * size)]
+            d.polygon(ear, fill=(70, 70, 80, 255))
+            d.polygon(inner, fill=(255, 150, 180, 255))
+        for side in (-1, 1):
+            cx = 0.5 * size + side * 0.24 * size
+            for dy in (-0.05, 0.0, 0.05):
+                d.line([(cx, 0.62 * size + dy * size), (cx + side * 0.24 * size, (0.62 + dy * 1.4) * size)], fill=(30, 30, 30, 255), width=max(3, size // 128))
+        for fx in (0.20, 0.80):
+            d.ellipse([(fx - 0.055) * size, 0.64 * size, (fx + 0.055) * size, 0.70 * size], fill=(255, 105, 150, 150))
+        s = size * 0.028
+        d.polygon([(0.5 * size - s, 0.615 * size), (0.5 * size + s, 0.615 * size), (0.5 * size, 0.645 * size)], fill=(255, 105, 150, 255))
+    elif kind == "sigma":
+        def lens(points):
+            d.polygon([(fx * size, fy * size) for fx, fy in points], fill=(15, 15, 20, 255))
+        lens([(0.06, 0.37), (0.40, 0.37), (0.44, 0.43), (0.44, 0.52), (0.38, 0.56), (0.10, 0.56), (0.06, 0.50)])
+        lens([(0.94, 0.37), (0.60, 0.37), (0.56, 0.43), (0.56, 0.52), (0.62, 0.56), (0.90, 0.56), (0.94, 0.50)])
+        d.rectangle([0.44 * size, 0.43 * size, 0.56 * size, 0.485 * size], fill=(15, 15, 20, 255))
+        d.line([(0, 0.40 * size), (0.06 * size, 0.39 * size)], fill=(15, 15, 20, 255), width=max(4, size // 64))
+        d.line([(size, 0.40 * size), (0.94 * size, 0.39 * size)], fill=(15, 15, 20, 255), width=max(4, size // 64))
+        d.arc([0.42 * size, 0.66 * size, 0.58 * size, 0.78 * size], start=200, end=340, fill=(20, 20, 20, 255), width=max(3, size // 96))
+    elif kind == "cry":
+        for fx in (0.35, 0.65):
+            cx = fx * size
+            pts = [(cx, 0.44 * size), (cx - 0.018 * size, 0.55 * size), (cx + 0.018 * size, 0.65 * size), (cx, 0.73 * size)]
+            d.line(pts, fill=(110, 190, 255, 230), width=max(5, size // 56))
+            for fy, r in ((0.52, 0.020), (0.64, 0.016), (0.75, 0.013)):
+                d.ellipse([cx - r * size, fy * size - r * size * 1.4, cx + r * size, fy * size + r * size * 1.4], fill=(140, 210, 255, 230))
+        d.arc([0.42 * size, 0.70 * size, 0.58 * size, 0.84 * size], start=200, end=340, fill=(30, 30, 30, 255), width=max(3, size // 96))
+    elif kind == "nyasha":
+        for fx, fy, s in ((0.13, 0.20, 0.055), (0.87, 0.18, 0.045), (0.15, 0.82, 0.042), (0.85, 0.84, 0.058), (0.92, 0.52, 0.035)):
+            _draw_heart(d, fx * size, fy * size, s * size, (255, 80, 140, 255))
+        for fx, fy in ((0.78, 0.10), (0.10, 0.60), (0.30, 0.08)):
+            _draw_sparkle(d, fx * size, fy * size, int(size * 0.035), (255, 220, 80, 255))
+        for fx in (0.20, 0.80):
+            d.ellipse([(fx - 0.065) * size, 0.63 * size, (fx + 0.065) * size, 0.71 * size], fill=(255, 105, 150, 170))
+
+    img.alpha_composite(overlay)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([6, 6, size - 7, size - 7], outline=(255, 255, 255, 255), width=4)
+    title, color = ROFL_TITLES[kind]
+    font = load_font("bold", int(size * 0.082))
+    tw = draw.textlength(title, font=font)
+    draw.text(((size - tw) / 2, size * 0.018), title, font=font, fill=color, stroke_width=3, stroke_fill=(0, 0, 0, 255))
+
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG")
+    out.seek(0)
+    return out

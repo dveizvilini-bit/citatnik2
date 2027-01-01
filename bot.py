@@ -13,13 +13,16 @@ from aiogram.types import BufferedInputFile, Message
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_meme, render_meme_animated, render_meme_dark
+from meme import render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image
 
 load_dotenv()
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 LIGHT_TRIGGERS = {"ц", "c"}
 DARK_TRIGGERS = {"ц2", "c2"}
+NEWSPAPER_TRIGGERS = {"ц4", "c4"}
+HUMILIATE_TRIGGERS = {"унизить"}
+ROFL_TRIGGERS = {"клоун": "clown", "котик": "cat", "сигма": "sigma", "плакса": "cry", "няша": "nyasha"}
 
 
 _avatar_cache: dict[int, bytes | None] = {}
@@ -178,16 +181,30 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. «ц4» — газетный вариант. «унизить» — гифка с аватаркой автора вместо морды кота. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
 @router.message(F.text)
 async def maybe_make_meme(message: Message, bot: Bot):
     trigger = message.text.strip().lower()
-    if trigger in DARK_TRIGGERS:
+    newspaper = False
+    humiliate = False
+    rofl_kind = ROFL_TRIGGERS.get(trigger)
+    if rofl_kind:
+        render = render_meme
+        dark = False
+    elif trigger in HUMILIATE_TRIGGERS:
+        humiliate = True
+        render = render_meme
+        dark = False
+    elif trigger in DARK_TRIGGERS:
         render = render_meme_dark
         dark = True
+    elif trigger in NEWSPAPER_TRIGGERS:
+        render = render_meme_newspaper
+        dark = False
+        newspaper = True
     elif trigger in LIGHT_TRIGGERS:
         render = render_meme
         dark = False
@@ -196,6 +213,30 @@ async def maybe_make_meme(message: Message, bot: Bot):
     quoted = message.reply_to_message
     if quoted is None:
         return
+    if rofl_kind:
+        display_name, author_id = author_display_name(message)
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            rofl_bytes = await asyncio.to_thread(render_rofl_image, rofl_kind, display_name, avatar_bytes)
+        except Exception:
+            logging.exception("Failed to render rofl image")
+            await message.reply("Не получилось сделать картинку.")
+            return
+        await message.reply_photo(BufferedInputFile(rofl_bytes.getvalue(), filename="rofl.png"))
+        return
+
+    if humiliate:
+        display_name, author_id = author_display_name(message)
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_humiliation_gif, display_name, avatar_bytes)
+        except Exception:
+            logging.exception("Failed to render humiliation gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="humiliate.gif"))
+        return
+
     quote_text = (quoted.text or quoted.caption or "").strip()
     content_file_id = None
     content_kind = None
@@ -248,7 +289,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
             logging.info("extracted %s frames for %s", len(frames), content_kind)
             if frames:
                 gif_card = await asyncio.to_thread(
-                    render_meme_animated, quote_text, display_name, avatar_bytes, frames, dark, content_kind == "video_note"
+                    render_meme_animated, quote_text, display_name, avatar_bytes, frames, dark, content_kind == "video_note", newspaper
                 )
                 await bot.send_animation(
                     message.chat.id,
