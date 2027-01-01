@@ -523,7 +523,7 @@ def _make_face_avatar(display_name: str, avatar_bytes: bytes | None, box_w: int,
 
 
 HUMILIATION_TEMPLATES = [
-    ("boy_kisser.gif", [(0, FACE_BOX, True)]),
+    ("boy_kisser.gif", [(0, FACE_BOX, True)], True),
     ("boy_kisser_dance.gif", [
         (0, (0.159, 0.082, 0.659, 0.418), True),
         (6, (0.159, 0.091, 0.673, 0.432), True),
@@ -533,7 +533,7 @@ HUMILIATION_TEMPLATES = [
         (28, (0.236, 0.136, 0.782, 0.523), True),
         (33, (0.250, 0.127, 0.795, 0.509), True),
         (39, (0.236, 0.136, 0.782, 0.523), True),
-    ]),
+    ], True),
     ("boy_kisser_furry.gif", [
         (0, (0.110, 0.123, 0.392, 0.358), True),
         (12, (0.120, 0.123, 0.402, 0.369), True),
@@ -543,7 +543,9 @@ HUMILIATION_TEMPLATES = [
         (61, (0.161, 0.190, 0.432, 0.470), True),
         (74, (0.141, 0.179, 0.412, 0.447), True),
         (86, (0.171, 0.201, 0.442, 0.481), True),
-    ]),
+    ], True),
+    ("humiliate_sauna.jpg", [(0, (0.445, 0.195, 0.585, 0.335), True)], False),
+    ("humiliate_child.jpg", [(0, (0.305, 0.075, 0.695, 0.455), True)], False),
 ]
 
 
@@ -603,12 +605,12 @@ def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None, templa
     """Random boy-kisser template GIF: avatar oval tracks the cat face frame by frame,
     with blush, and the caption on top."""
     available = [
-        (name, track) for name, track in HUMILIATION_TEMPLATES
+        (name, track, with_text) for name, track, with_text in HUMILIATION_TEMPLATES
         if os.path.exists(os.path.join(BASE_DIR, name)) and (template_name is None or name == template_name)
     ]
     if not available:
         raise FileNotFoundError("no humiliation template found")
-    name, track = random.choice(available)
+    name, track, with_text = random.choice(available)
     template = Image.open(os.path.join(BASE_DIR, name))
     src_w, src_h = template.size
     scale = max(1.0, 498 / src_w)
@@ -630,12 +632,13 @@ def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None, templa
         if visible and x1 > x0 and y1 > y0:
             face = _finish_face(_cover_color_image(source.convert("RGB"), x1 - x0, y1 - y0).convert("RGBA"))
             frame.paste(face, (x0, y0), face)
-        draw = ImageDraw.Draw(frame)
-        tw = draw.textlength(HUMILIATION_TEXT, font=font)
-        draw.text(
-            ((width - tw) / 2, int(height * 0.012)), HUMILIATION_TEXT,
-            font=font, fill=(255, 105, 180, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255),
-        )
+        if with_text:
+            draw = ImageDraw.Draw(frame)
+            tw = draw.textlength(HUMILIATION_TEXT, font=font)
+            draw.text(
+                ((width - tw) / 2, int(height * 0.012)), HUMILIATION_TEXT,
+                font=font, fill=(255, 105, 180, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255),
+            )
         rgb = frame.convert("RGB")
         if palette_source is None:
             palette_source = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
