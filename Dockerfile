@@ -10,6 +10,5 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY bot.py meme.py ./
-COPY fonts ./fonts
 
 CMD ["python", "-u", "bot.py"]
