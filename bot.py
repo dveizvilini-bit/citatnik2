@@ -21,7 +21,7 @@ import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_bottle_gif, render_humiliation_gif, render_magic_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
+from meme import render_bottle_gif, render_humiliation_gif, render_magic_gif, render_meme, render_narrowing_gif, render_press_gif, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
 
 load_dotenv()
 
@@ -37,8 +37,10 @@ THEATRE_TRIGGER = "я гей"
 RAID_TRIGGER = "рейд"
 BOTTLE_TRIGGERS = {"бутылка"}
 MAGIC_TRIGGERS = {"магия", "фото"}
+NARROW_TRIGGERS = {"сужение"}
 SOLDER_TRIGGERS = {"паяльник"}
 SLAP_TRIGGERS = {"шлепок", "шлёпок"}
+PRESS_TRIGGERS = {"пресс"}
 WHATSNEW_TRIGGERS = {"что нового", "новости", "обновления"}
 REPORT_TRIGGERS = {"отчет", "отчёт", "статистика"}
 WHATS_NEW_TEXT = (
@@ -523,7 +525,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «магия» — сначала фото, потом морда вылетает на весь экран. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «магия» — сначала фото, потом морда вылетает на весь экран. «сужение» — морда сжимается в маленькое фото. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «пресс» — аватарку расплющивает прессом. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
@@ -535,8 +537,10 @@ async def maybe_make_meme(message: Message, bot: Bot):
     humiliate2 = False
     bottle = False
     magic = False
+    narrow = False
     solder = False
     slap = False
+    press = False
     owner_limit_cmd = None
     theatre = trigger == THEATRE_TRIGGER
     raid = trigger == RAID_TRIGGER
@@ -558,6 +562,10 @@ async def maybe_make_meme(message: Message, bot: Bot):
     elif rofl_kind:
         render = render_meme
         dark = False
+    elif trigger in PRESS_TRIGGERS:
+        press = True
+        render = render_meme
+        dark = False
     elif trigger in SOLDER_TRIGGERS:
         solder = True
         render = render_meme
@@ -568,6 +576,10 @@ async def maybe_make_meme(message: Message, bot: Bot):
         dark = False
     elif trigger in MAGIC_TRIGGERS:
         magic = True
+        render = render_meme
+        dark = False
+    elif trigger in NARROW_TRIGGERS:
+        narrow = True
         render = render_meme
         dark = False
     elif trigger in BOTTLE_TRIGGERS:
@@ -728,6 +740,30 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply("Не получилось сделать гифку.")
             return
         await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="magic.gif"))
+        return
+
+    if narrow:
+        display_name, author_id = author_display_name(message)
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_narrowing_gif, display_name, avatar_bytes)
+        except Exception:
+            logging.exception("Failed to render narrowing gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="narrowing.gif"))
+        return
+
+    if press:
+        display_name, author_id = author_display_name(message)
+        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_press_gif, display_name, avatar_bytes)
+        except Exception:
+            logging.exception("Failed to render press gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="press.gif"))
         return
 
     if bottle:

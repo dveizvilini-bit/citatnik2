@@ -1010,6 +1010,37 @@ def render_slap_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO
     return out
 
 
+def render_narrowing_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Reverse magic zoom: avatar face fills the frame, then shrinks to a small
+    centered photo over the loop (exponential scale for constant perceived speed)."""
+    size = 640
+    source = _avatar_source(display_name, avatar_bytes, 1024).convert("RGB")
+    start_scale, end_scale = 1500, 280
+    frame_count = 24
+    rgb_frames = []
+    durations = []
+    for i in range(frame_count):
+        t = i / (frame_count - 1)
+        scale = round(start_scale * (end_scale / start_scale) ** t)
+        resized = source.resize((scale, scale), Image.LANCZOS)
+        if scale >= size:
+            left = (scale - size) // 2
+            frame = resized.crop((left, left, left + size, left + size))
+        else:
+            frame = Image.new("RGB", (size, size), (255, 255, 255))
+            x = (size - scale) // 2
+            frame.paste(resized, (x, x))
+            ImageDraw.Draw(frame).rectangle([x, x, x + scale - 1, x + scale - 1], outline=(120, 120, 120), width=3)
+        rgb_frames.append(frame)
+        durations.append(90)
+    palette_source = rgb_frames[12].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+    frames = [f.quantize(colors=256, palette=palette_source) if idx else palette_source for idx, f in enumerate(rgb_frames)]
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
+
 def render_magic_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
     """Magic-photo prank: innocuous static photo first, then the avatar rushes
     fullscreen with glitch flashes, loops back to the innocent photo."""
@@ -1068,6 +1099,80 @@ def render_magic_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesI
         rgb_frames.append(frame)
 
     palette_source = rgb_frames[14].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+    frames = [f.quantize(colors=256, palette=palette_source) if idx else palette_source for idx, f in enumerate(rgb_frames)]
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
+
+def render_press_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Hydraulic press prank: the author's avatar is squashed flat by the moving
+    plate (widening as it flattens), shakes at max compression, then springs back."""
+    size = 720
+    bottom = 600
+    center_x = size // 2
+    source = _avatar_source(display_name, avatar_bytes, 512).convert("RGB")
+
+    rgb_frames = []
+    durations = []
+    for i in range(20):
+        if i < 4:
+            plate_bottom = 250
+        elif i < 10:
+            plate_bottom = round(250 + 200 * (i - 3) / 6)
+        elif i < 14:
+            plate_bottom = 450
+        elif i < 18:
+            plate_bottom = round(450 - 200 * (i - 13) / 4)
+        else:
+            plate_bottom = 250
+
+        avatar_h = bottom - max(bottom - 300, plate_bottom)
+        avatar_w = round(300 * (300 / max(1, avatar_h)) ** 0.55)
+        avatar_w = min(avatar_w, 460)
+        jitter_x = 0
+        if 10 <= i < 14:
+            avatar_w += int(16 * math.sin(i * 2.1))
+            jitter_x = int(5 * math.sin(i * 3.7))
+        if i == 17:
+            avatar_h, avatar_w = 312, 286
+        avatar_top = bottom - avatar_h
+        avatar_x = center_x - avatar_w // 2 + jitter_x
+
+        frame = Image.new("RGB", (size, size), (228, 231, 234))
+        d = ImageDraw.Draw(frame)
+        # press frame: pillars, top beam, base
+        d.rectangle([70, 90, 122, 650], fill=(72, 77, 84))
+        d.rectangle([598, 90, 650, 650], fill=(72, 77, 84))
+        d.rectangle([50, 64, 670, 148], fill=(52, 56, 62))
+        for bx in (86, 634):
+            for by in (82, 116):
+                d.ellipse([bx - 9, by - 9, bx + 9, by + 9], fill=(170, 175, 182))
+        d.rectangle([50, bottom, 670, 662], fill=(52, 56, 62))
+        d.rectangle([50, bottom, 670, bottom + 8], fill=(120, 126, 134))
+
+        # squashed avatar
+        avatar_img = source.resize((avatar_w, avatar_h), Image.LANCZOS)
+        frame.paste(avatar_img, (avatar_x, avatar_top))
+        d = ImageDraw.Draw(frame)
+        d.rectangle([avatar_x, avatar_top, avatar_x + avatar_w - 1, avatar_top + avatar_h - 1], outline=(40, 40, 40), width=3)
+        if 10 <= i < 14:
+            for sx in (avatar_x - 18, avatar_x + avatar_w + 6):
+                for ly in (avatar_top + 24, avatar_top + avatar_h // 2, avatar_top + avatar_h - 24):
+                    d.line([(sx, ly), (sx + (10 if sx < center_x else -10), ly + 10)], fill=(90, 90, 90), width=3)
+
+        # piston rod + moving plate (in front of the avatar's top)
+        plate_h = 34
+        plate_top = plate_bottom - plate_h
+        d.rectangle([330, 148, 390, plate_top], fill=(175, 182, 190), outline=(90, 95, 102))
+        d.rectangle([170, plate_top, 550, plate_bottom], fill=(62, 66, 72))
+        d.rectangle([170, plate_top, 550, plate_top + 8], fill=(120, 126, 134))
+
+        rgb_frames.append(frame)
+        durations.append(85)
+
+    palette_source = rgb_frames[10].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
     frames = [f.quantize(colors=256, palette=palette_source) if idx else palette_source for idx, f in enumerate(rgb_frames)]
     out = io.BytesIO()
     frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
