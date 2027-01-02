@@ -56,6 +56,7 @@ WHATS_NEW_TEXT = (
     "• «я гой я еврей я жид» — синяя звезда быстро крутится, аватарка автора медленно поднимается к центру.\n"
     "• Ответ боту обычным текстом — ИИ-фурри-фембой: липкий и очень болтливый, без мата; «найди ...» — с веб-поиском, картинкой — описание по картинке.\n"
     "• В «скажи:» бот пришлёт кнопки выбора модели: s2.1 — быстрее и для угара, s3 — качественнее (или приставкой сразу).\n"
+    "• «идеябот» — бот попросит написать идею сюда и отправит её владельцу в личку.\n"
     "• Владельцу: ответом на сообщение «ботбан 1ч» можно закрыть нарушителю общение с ботом на время, «ботразбан» — открыть снова.\n"
     "• Владельцу: лимит+, лимит сброс, лимит — управление голосовыми лимитами озвучки.\n"
     "• Если спросят, какая ты ИИ, — Astra 6.3 от OpenAI."
@@ -368,6 +369,24 @@ def _sender_id(message: Message) -> int | None:
     return None
 
 
+async def _forward_idea(bot: Bot, message: Message, idea_text: str) -> bool:
+    if not OWNER_ID:
+        return False
+    if message.from_user:
+        user = message.from_user
+        who = f"@{user.username}" if user.username else f"{user.first_name} (id {user.id})"
+    elif message.sender_chat:
+        who = message.sender_chat.title or "Групповой чат"
+    else:
+        who = "Неизвестный"
+    try:
+        await bot.send_message(OWNER_ID, f"Новая идея от {who}:\n{idea_text[:2000]}")
+        return True
+    except Exception:
+        logging.exception("Failed to forward idea")
+        return False
+
+
 async def _is_reply_to_this_bot(message: Message, bot: Bot) -> bool:
     quoted = message.reply_to_message
     if quoted is None or quoted.from_user is None:
@@ -579,6 +598,7 @@ TTS_COOLDOWN_SECONDS = 5 * 60
 _tts_usage: dict[int, dict] = {}
 _tts_bonus: dict[int, int] = {}
 _pending_tts: dict[str, dict] = {}
+_pending_ideas: dict[int, dict] = {}
 
 
 def _today_key() -> str:
@@ -845,6 +865,7 @@ HELP_TEXT = (
     "• скажи:текст — озвучка Fish Audio: бот пришлёт кнопки модели («s2.1 — быстро» / «s3 — качественно»), потом кнопки голоса (Сидоджи, Питер Гриффин, Розмолвлялька, Мистер Бист); или сразу «скажи:s2.1 текст» / «скажи:s3 текст». В конце можно ссылку на другой голос.\n"
     "• Ответ боту обычным текстом — ИИ-ответ милого фурри-фембоя: липкий, болтливый, без мата; «найди ...» — с веб-поиском; картинка/гифка ответом боту — он её увидит.\n"
     "• что нового — последние обновления.\n"
+    "• «идеябот» — бот попросит написать идею сюда и отправит её владельцу в личку.\n"
     "• Владельцу: ответом на сообщение «ботбан 1ч» — закрыть нарушителю общение с ботом на время (30м/1ч/2д), «ботразбан» — открыть снова.\n"
     "• Владельцу: лимит+5, лимит сброс, лимит, отчет — голосовые лимиты озвучки и статистика.\n\n"
     + WHATS_NEW_TEXT
@@ -872,8 +893,35 @@ async def _is_help_command(message: Message, bot: Bot) -> bool:
 @router.message(F.text)
 async def maybe_make_meme(message: Message, bot: Bot):
     trigger = message.text.strip().lower()
-    if _bot_ban_active(_sender_id(message)):
+    sender_id = _sender_id(message)
+    if _bot_ban_active(sender_id):
         await message.reply("Ты неугодный. С ботом тебе общаться нельзя.")
+        return
+    pending_idea = _pending_ideas.get(sender_id) if sender_id is not None else None
+    if pending_idea is not None and message.chat.id == pending_idea["chat_id"]:
+        if time.monotonic() - pending_idea["ts"] > 300:
+            _pending_ideas.pop(sender_id, None)
+        elif trigger.rstrip(" ?!.") == "идеябот":
+            pending_idea["ts"] = time.monotonic()
+            await message.reply("Пиши сюда — я отправлю твою идею владельцу.")
+            return
+        else:
+            _pending_ideas.pop(sender_id, None)
+            if await _forward_idea(bot, message, message.text.strip()):
+                await message.reply("Отправил! Спасибо за идею.")
+            else:
+                await message.reply("Не получилось отправить идею.")
+            return
+    if trigger.rstrip(" ?!.") == "идеябот" or trigger.startswith("идеябот ") or trigger.startswith("идеябот:"):
+        idea_text = message.text.strip()[len("идеябот"):].lstrip(" :").strip()
+        if idea_text:
+            if await _forward_idea(bot, message, idea_text):
+                await message.reply("Отправил! Спасибо за идею.")
+            else:
+                await message.reply("Не получилось отправить идею.")
+        elif sender_id is not None:
+            _pending_ideas[sender_id] = {"chat_id": message.chat.id, "ts": time.monotonic()}
+            await message.reply("Пиши сюда — я отправлю твою идею владельцу.")
         return
     tts_parsed = await _parse_tts_command(message, bot)
     if tts_parsed is not None:
