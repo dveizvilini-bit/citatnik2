@@ -652,15 +652,6 @@ def render_humiliation_gif(display_name: str, avatar_bytes: bytes | None, templa
     return out
 
 
-ROFL_TITLES = {
-    "clown": ("я клоун :3", (255, 90, 90, 255)),
-    "cat": ("я котик :3", (255, 160, 90, 255)),
-    "sigma": ("я сигма :3", (255, 255, 255, 255)),
-    "cry": ("я плакса :3", (130, 205, 255, 255)),
-    "nyasha": ("я няша :3", (255, 105, 180, 255)),
-}
-
-
 def _avatar_square(display_name: str, avatar_bytes: bytes | None, size: int = 640):
     try:
         if not avatar_bytes:
@@ -675,101 +666,6 @@ def _avatar_square(display_name: str, avatar_bytes: bytes | None, size: int = 64
         bbox = draw.textbbox((0, 0), initials, font=font)
         draw.text(((size - (bbox[2] - bbox[0])) / 2 - bbox[0], (size - (bbox[3] - bbox[1])) / 2 - bbox[1]), initials, font=font, fill=PLACEHOLDER_FG + (255,))
         return img
-
-
-def _draw_heart(draw, cx, cy, s, fill):
-    pts = []
-    for deg in range(0, 360, 8):
-        t = math.radians(deg)
-        x = 16 * math.sin(t) ** 3
-        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
-        pts.append((cx + x * s / 16, cy - y * s / 16))
-    draw.polygon(pts, fill=fill)
-
-
-def _draw_sparkle(draw, cx, cy, s, fill):
-    draw.polygon(
-        [(cx, cy - s), (cx + s // 4, cy - s // 4), (cx + s, cy), (cx + s // 4, cy + s // 4),
-         (cx, cy + s), (cx - s // 4, cy + s // 4), (cx - s, cy), (cx - s // 4, cy - s // 4)],
-        fill=fill,
-    )
-
-
-def render_rofl_image(kind: str, display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
-    """Square funny picture: author's avatar with drawn accessories and a caption."""
-    size = 640
-    img = _avatar_square(display_name, avatar_bytes, size)
-    overlay = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(overlay)
-
-    if kind == "clown":
-        rainbow = [(255, 60, 60, 255), (255, 150, 40, 255), (255, 220, 60, 255), (80, 200, 90, 255), (70, 140, 255, 255), (170, 100, 255, 255)]
-        for i, color in enumerate(rainbow):
-            fx = 0.10 + 0.80 * i / (len(rainbow) - 1)
-            fy = 0.26 - 0.13 * math.sin(math.pi * i / (len(rainbow) - 1))
-            r = int(size * 0.11)
-            d.ellipse([fx * size - r, fy * size - r, fx * size + r, fy * size + r], fill=color)
-        for fx in (0.07, 0.93):
-            r = int(size * 0.12)
-            d.ellipse([fx * size - r, 0.40 * size - r, fx * size + r, 0.40 * size + r], fill=rainbow[0] if fx < 0.5 else rainbow[-1])
-        r = int(size * 0.075)
-        d.ellipse([0.5 * size - r, 0.60 * size - r, 0.5 * size + r, 0.60 * size + r], fill=(255, 40, 40, 255))
-        d.arc([0.38 * size, 0.60 * size, 0.62 * size, 0.82 * size], start=15, end=165, fill=(220, 40, 40, 255), width=max(4, size // 80))
-    elif kind == "cat":
-        for left in (True, False):
-            if left:
-                ear = [(0.03 * size, 0.30 * size), (0.15 * size, 0.03 * size), (0.35 * size, 0.24 * size)]
-                inner = [(0.10 * size, 0.24 * size), (0.16 * size, 0.11 * size), (0.27 * size, 0.22 * size)]
-            else:
-                ear = [(0.97 * size, 0.30 * size), (0.85 * size, 0.03 * size), (0.65 * size, 0.24 * size)]
-                inner = [(0.90 * size, 0.24 * size), (0.84 * size, 0.11 * size), (0.73 * size, 0.22 * size)]
-            d.polygon(ear, fill=(70, 70, 80, 255))
-            d.polygon(inner, fill=(255, 150, 180, 255))
-        for side in (-1, 1):
-            cx = 0.5 * size + side * 0.24 * size
-            for dy in (-0.05, 0.0, 0.05):
-                d.line([(cx, 0.62 * size + dy * size), (cx + side * 0.24 * size, (0.62 + dy * 1.4) * size)], fill=(30, 30, 30, 255), width=max(3, size // 128))
-        for fx in (0.20, 0.80):
-            d.ellipse([(fx - 0.055) * size, 0.64 * size, (fx + 0.055) * size, 0.70 * size], fill=(255, 105, 150, 150))
-        s = size * 0.028
-        d.polygon([(0.5 * size - s, 0.615 * size), (0.5 * size + s, 0.615 * size), (0.5 * size, 0.645 * size)], fill=(255, 105, 150, 255))
-    elif kind == "sigma":
-        def lens(points):
-            d.polygon([(fx * size, fy * size) for fx, fy in points], fill=(15, 15, 20, 255))
-        lens([(0.06, 0.37), (0.40, 0.37), (0.44, 0.43), (0.44, 0.52), (0.38, 0.56), (0.10, 0.56), (0.06, 0.50)])
-        lens([(0.94, 0.37), (0.60, 0.37), (0.56, 0.43), (0.56, 0.52), (0.62, 0.56), (0.90, 0.56), (0.94, 0.50)])
-        d.rectangle([0.44 * size, 0.43 * size, 0.56 * size, 0.485 * size], fill=(15, 15, 20, 255))
-        d.line([(0, 0.40 * size), (0.06 * size, 0.39 * size)], fill=(15, 15, 20, 255), width=max(4, size // 64))
-        d.line([(size, 0.40 * size), (0.94 * size, 0.39 * size)], fill=(15, 15, 20, 255), width=max(4, size // 64))
-        d.arc([0.42 * size, 0.66 * size, 0.58 * size, 0.78 * size], start=200, end=340, fill=(20, 20, 20, 255), width=max(3, size // 96))
-    elif kind == "cry":
-        for fx in (0.35, 0.65):
-            cx = fx * size
-            pts = [(cx, 0.44 * size), (cx - 0.018 * size, 0.55 * size), (cx + 0.018 * size, 0.65 * size), (cx, 0.73 * size)]
-            d.line(pts, fill=(110, 190, 255, 230), width=max(5, size // 56))
-            for fy, r in ((0.52, 0.020), (0.64, 0.016), (0.75, 0.013)):
-                d.ellipse([cx - r * size, fy * size - r * size * 1.4, cx + r * size, fy * size + r * size * 1.4], fill=(140, 210, 255, 230))
-        d.arc([0.42 * size, 0.70 * size, 0.58 * size, 0.84 * size], start=200, end=340, fill=(30, 30, 30, 255), width=max(3, size // 96))
-    elif kind == "nyasha":
-        for fx, fy, s in ((0.13, 0.20, 0.055), (0.87, 0.18, 0.045), (0.15, 0.82, 0.042), (0.85, 0.84, 0.058), (0.92, 0.52, 0.035)):
-            _draw_heart(d, fx * size, fy * size, s * size, (255, 80, 140, 255))
-        for fx, fy in ((0.78, 0.10), (0.10, 0.60), (0.30, 0.08)):
-            _draw_sparkle(d, fx * size, fy * size, int(size * 0.035), (255, 220, 80, 255))
-        for fx in (0.20, 0.80):
-            d.ellipse([(fx - 0.065) * size, 0.63 * size, (fx + 0.065) * size, 0.71 * size], fill=(255, 105, 150, 170))
-
-    img.alpha_composite(overlay)
-    draw = ImageDraw.Draw(img)
-    draw.rectangle([6, 6, size - 7, size - 7], outline=(255, 255, 255, 255), width=4)
-    title, color = ROFL_TITLES[kind]
-    font = load_font("bold", int(size * 0.082))
-    tw = draw.textlength(title, font=font)
-    draw.text(((size - tw) / 2, size * 0.018), title, font=font, fill=color, stroke_width=3, stroke_fill=(0, 0, 0, 255))
-
-    out = io.BytesIO()
-    img.convert("RGB").save(out, format="PNG")
-    out.seek(0)
-    return out
 
 
 THEATRE_TEMPLATE = os.path.join(BASE_DIR, "theatre_audience.gif")
@@ -1010,102 +906,6 @@ def render_slap_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO
     return out
 
 
-def render_narrowing_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
-    """Reverse magic zoom: avatar face fills the frame, then shrinks to a small
-    centered photo over the loop (exponential scale for constant perceived speed)."""
-    size = 640
-    source = _avatar_source(display_name, avatar_bytes, 1024).convert("RGB")
-    start_scale, end_scale = 1500, 280
-    frame_count = 24
-    rgb_frames = []
-    durations = []
-    for i in range(frame_count):
-        t = i / (frame_count - 1)
-        scale = round(start_scale * (end_scale / start_scale) ** t)
-        resized = source.resize((scale, scale), Image.LANCZOS)
-        if scale >= size:
-            left = (scale - size) // 2
-            frame = resized.crop((left, left, left + size, left + size))
-        else:
-            frame = Image.new("RGB", (size, size), (255, 255, 255))
-            x = (size - scale) // 2
-            frame.paste(resized, (x, x))
-            ImageDraw.Draw(frame).rectangle([x, x, x + scale - 1, x + scale - 1], outline=(120, 120, 120), width=3)
-        rgb_frames.append(frame)
-        durations.append(90)
-    palette_source = rgb_frames[12].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
-    frames = [f.quantize(colors=256, palette=palette_source) if idx else palette_source for idx, f in enumerate(rgb_frames)]
-    out = io.BytesIO()
-    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
-    out.seek(0)
-    return out
-
-
-def render_magic_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
-    """Magic-photo prank: innocuous static photo first, then the avatar rushes
-    fullscreen with glitch flashes, loops back to the innocent photo."""
-    size = 640
-    source = _avatar_source(display_name, avatar_bytes, 640).convert("RGB")
-
-    def zoomed(scale):
-        resized = source.resize((scale, scale), Image.LANCZOS)
-        if scale >= size:
-            left = (scale - size) // 2
-            return resized.crop((left, left, left + size, left + size))
-        canvas = Image.new("RGB", (size, size), (255, 255, 255))
-        canvas.paste(resized, ((size - scale) // 2, (size - scale) // 2))
-        return canvas
-
-    rgb_frames = []
-    durations = []
-    for i in range(24):
-        if i < 8:
-            frame = zoomed(300)
-            d = ImageDraw.Draw(frame)
-            m = (size - 300) // 2
-            d.rectangle([m, m, size - m - 1, size - m - 1], outline=(120, 120, 120), width=3)
-            caption_font = load_font("bold", 30)
-            caption = "это фото или гифка?"
-            tw = d.textlength(caption, font=caption_font)
-            d.text(((size - tw) / 2, m - 42), caption, font=caption_font, fill=(20, 20, 20))
-            durations.append(100)
-        elif i < 16:
-            scale = int(300 * (1.45 ** (i - 7)))
-            frame = zoomed(scale)
-            glitched = frame.copy()
-            for band_y in range(0, size, 72):
-                offset = ((i * 41 + band_y * 13) % 25) - 12
-                band = frame.crop((0, band_y, size, min(size, band_y + 72)))
-                glitched.paste(band, (offset, band_y))
-            frame = glitched
-            durations.append(70)
-        elif i < 20:
-            frame = zoomed(1600)
-            if i % 2 == 1:
-                from PIL import ImageOps
-                frame = ImageOps.invert(frame)
-            d = ImageDraw.Draw(frame)
-            font = load_font("bold", 96)
-            text = "БУ!"
-            tw = d.textlength(text, font=font)
-            d.text(((size - tw) / 2, 30), text, font=font, fill=(255, 40, 40), stroke_width=4, stroke_fill=(255, 255, 255))
-            durations.append(90)
-        else:
-            frame = zoomed(300)
-            d = ImageDraw.Draw(frame)
-            m = (size - 300) // 2
-            d.rectangle([m, m, size - m - 1, size - m - 1], outline=(120, 120, 120), width=3)
-            durations.append(120)
-        rgb_frames.append(frame)
-
-    palette_source = rgb_frames[14].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
-    frames = [f.quantize(colors=256, palette=palette_source) if idx else palette_source for idx, f in enumerate(rgb_frames)]
-    out = io.BytesIO()
-    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
-    out.seek(0)
-    return out
-
-
 def render_press_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
     """Hydraulic press prank: the author's avatar is squashed flat by the moving
     plate (widening as it flattens), shakes at max compression, then springs back."""
@@ -1180,102 +980,14 @@ def render_press_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesI
     return out
 
 
-def _draw_bike_pump(frame, hose_end):
-    d = ImageDraw.Draw(frame)
-    pump_x0, pump_x1 = 590, 638
-    # hose from pump top to the avatar's right edge (quadratic bezier, sampled)
-    x0, y0 = pump_x0 + 10, 185
-    x1, y1 = hose_end
-    cx, cy = 565, 135
-    pts = []
-    for k in range(21):
-        t = k / 20
-        px = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t ** 2 * x1
-        py = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t ** 2 * y1
-        pts.append((px, py))
-    d.line(pts, fill=(35, 35, 40), width=13, joint="curve")
-    # barrel
-    d.rounded_rectangle([pump_x0, 175, pump_x1, 565], radius=18, fill=(40, 120, 220), outline=(35, 60, 110), width=3)
-    d.line([(pump_x0 + 12, 200), (pump_x0 + 12, 540)], fill=(130, 200, 255), width=6)
-    # piston rod + T-handle
-    d.rectangle([606, 120, 622, 180], fill=(170, 175, 182), outline=(90, 95, 102))
-    d.rounded_rectangle([552, 96, 676, 128], radius=14, fill=(35, 35, 40))
-    # base
-    d.rectangle([548, 560, 680, 592], fill=(52, 56, 62))
-    d.rectangle([548, 560, 680, 570], fill=(120, 126, 134))
-
-
-def render_pump_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
-    """Replier's avatar inflates from a bike pump and bursts (star flash + smoke)."""
-    size = 720
-    center_x, center_y = 330, 360
-    bottom = 600
-    source = _avatar_source(display_name, avatar_bytes, 512).convert("RGB")
-
-    rgb_frames = []
-    durations = []
-    for i in range(20):
-        frame = Image.new("RGB", (size, size), (255, 255, 255))
-        if i < 14:
-            grow = (i / 13) ** 1.5 if i > 0 else 0.0
-            aw = round(240 + 280 * grow)
-            ah = aw
-            wobble = int(6 * math.sin(i * 1.7)) if i > 3 else 0
-            aw += wobble
-            ax = center_x - aw // 2
-            ay = bottom - ah
-            avatar_img = source.resize((aw, ah), Image.LANCZOS)
-            frame.paste(avatar_img, (ax, ay))
-            _draw_bike_pump(frame, (ax + aw, center_y))
-            d = ImageDraw.Draw(frame)
-            d.rectangle([ax, ay, ax + aw - 1, ay + ah - 1], outline=(40, 40, 40), width=3)
-            durations.append(80)
-        elif i < 16:
-            _draw_bike_pump(frame, (center_x + 180, center_y))
-            d = ImageDraw.Draw(frame)
-            cx, cy = center_x, center_y
-            pts = []
-            for k in range(24):
-                ang = math.pi * k / 12
-                r = 270 if k % 2 == 0 else 170
-                pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
-            d.polygon(pts, fill=(255, 200, 40), outline=(255, 100, 0))
-            rng = random.Random(42)
-            for _ in range(12):
-                fx = cx + rng.randint(-260, 260)
-                fy = cy + rng.randint(-240, 240)
-                s = rng.randint(10, 28)
-                d.rectangle([fx, fy, fx + s, fy + s], fill=rng.choice([(255, 140, 40), (90, 90, 90), (210, 210, 210)]))
-            font = load_font("bold", 84)
-            text = "БУМ!"
-            tw = d.textlength(text, font=font)
-            d.text(((size - tw) / 2, cy - 42), text, font=font, fill=(220, 30, 30), stroke_width=4, stroke_fill=(255, 255, 255))
-            durations.append(120)
-        else:
-            _draw_bike_pump(frame, (center_x + 180, center_y))
-            overlay = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-            od = ImageDraw.Draw(overlay)
-            for dx, dy, r in ((-70, 20, 62), (30, -25, 78), (95, 35, 52), (-10, 70, 58)):
-                od.ellipse([center_x + dx - r, center_y + dy - r, center_x + dx + r, center_y + dy + r], fill=(170, 170, 170, 170))
-            frame = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
-            durations.append(140)
-        rgb_frames.append(frame)
-
-    palette_source = rgb_frames[14].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
-    frames = [f.quantize(colors=256, palette=palette_source) for f in rgb_frames]
-    out = io.BytesIO()
-    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
-    out.seek(0)
-    return out
-
-
 CUCUMBER_TEMPLATE = os.path.join(BASE_DIR, "cucumber.png")
 
 
-def render_cucumber_gif(quoted_display: str, quoted_avatar: bytes | None, sender_display: str, sender_avatar: bytes | None) -> io.BytesIO:
+def render_cucumber_gif(quoted_display: str, quoted_avatar: bytes | None, sender_display: str, sender_avatar: bytes | None, jump_level: int = 3) -> io.BytesIO:
     """Огурчик: quoted author's avatar bounces on top of a cucumber; the replier's
     avatar hangs upside down (180°) underneath it. Cartoon sandwich, no text."""
     size = 800
+    jump_px = (15, 30, 45, 70, 100)[max(1, min(5, int(jump_level))) - 1]
     cucumber_src = Image.open(CUCUMBER_TEMPLATE).convert("RGBA")
     bbox = cucumber_src.split()[3].getbbox()
     if bbox:
@@ -1302,7 +1014,7 @@ def render_cucumber_gif(quoted_display: str, quoted_avatar: bytes | None, sender
         squeeze = 1 - hop
         top_h = round(top_size * (1 - 0.18 * squeeze))
         top_w = round(top_size * (1 + 0.12 * squeeze))
-        top_bottom = top_bottom_base - int(45 * hop)
+        top_bottom = top_bottom_base - int(jump_px * hop)
         top_x = size // 2 - top_w // 2
         top_y = top_bottom - top_h
 

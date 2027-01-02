@@ -21,7 +21,7 @@ import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_bottle_gif, render_humiliation_gif, render_magic_gif, render_meme, render_narrowing_gif, render_press_gif, render_pump_gif, render_cucumber_gif, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
+from meme import render_bottle_gif, render_humiliation_gif, render_meme, render_meme_animated, render_meme_dark, render_meme_newspaper, render_press_gif, render_cucumber_gif, render_slap_gif, render_solder_gif, render_theatre_gif
 
 load_dotenv()
 
@@ -35,11 +35,10 @@ OWNER_LIMIT_COMMANDS = {"лимит+", "лимит сброс", "лимит"}
 THEATRE_TRIGGER = "я гей"
 RAID_TRIGGER = "рейд"
 BOTTLE_TRIGGERS = {"бутылка"}
-NARROW_TRIGGERS = {"сужение"}
 SOLDER_TRIGGERS = {"паяльник"}
 SLAP_TRIGGERS = {"шлепок", "шлёпок"}
 PRESS_TRIGGERS = {"пресс"}
-CUCUMBER_TRIGGERS = {"огурчик"}
+CUCUMBER_RE = re.compile(r"^огурчик(?:\s*([1-5]))?$")
 WHATSNEW_TRIGGERS = {"что нового", "новости", "обновления"}
 REPORT_TRIGGERS = {"отчет", "отчёт", "статистика"}
 WHATS_NEW_TEXT = (
@@ -526,7 +525,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «скажи:текст» — озвучка Fish Audio, в конце можно ссылку на голос. «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «магия» — сначала фото, потом морда вылетает на весь экран. «сужение» — морда сжимается в маленькое фото. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «пресс» — аватарку расплющивает прессом. «огурчик» — аватарка прыгает на огурчике, ответивший перевёрнут снизу. «насос» — аватарку ответившего надувает и взрывает. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «скажи:текст» — озвучка Fish Audio, в конце можно ссылку на голос. «что нового» — список обновлений бота. «хелп» или просто пингни бота (@бот) — все команды. «бутылка» — аватарка автора прыгает на бутылке. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «пресс» — аватарку расплющивает прессом. «огурчик1»–«огурчик5» — аватарка прыгает на огурчике (цифра = сила прыжка), ответивший перевёрнут снизу.  «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. "
     )
 
 
@@ -655,6 +654,40 @@ async def maybe_approve_owner_join(update: ChatJoinRequest, bot: Bot):
         logging.warning("Failed to approve owner join request to chat %s", update.chat.id, exc_info=True)
 
 
+HELP_TEXT = (
+    "Команды бота:\n"
+    "• ц / ц2 / ц4 — карточки: светлая, тёмная, газетная (ответом на сообщение).\n"
+    "• унизить / унизить 2 — гифка с аватаркой вместо морды кота / случайно баня или пацан.\n"
+    ""
+    "• паяльник, шлепок, бутылка, пресс, огурчик — анимации с двумя аватарками.\n"
+    ""
+    "• я гей — сообщение на экране театра; рейд — фейковый краш сервера.\n"
+    "• скажи:текст — озвучка Fish Audio (в конце можно ссылку на голос).\n"
+    "• Ответ боту обычным текстом — агрессивный ИИ-ответ; «найди ...» — с веб-поиском; картинка/гифка ответом боту — он её увидит.\n"
+    "• что нового — последние обновления.\n"
+    "• Владельцу: лимит+5, лимит сброс, лимит, отчет — управление лимитами и статистика.\n\n"
+    + WHATS_NEW_TEXT
+)
+
+
+async def _is_help_command(message: Message, bot: Bot) -> bool:
+    text = message.text.strip()
+    if text.lower().rstrip(" ?!.") in ("хелп", "help", "/help"):
+        return True
+    try:
+        me = await bot.get_me()
+        username = (me.username or "").lower()
+    except Exception:
+        return False
+    if not username:
+        return False
+    match = re.match(rf"^@{re.escape(username)}(?:\s+(.*))?$", text, flags=re.I | re.S)
+    if not match:
+        return False
+    rest = (match.group(1) or "").strip().lower().rstrip(" ?!.")
+    return rest in ("", "хелп", "help", "/help")
+
+
 @router.message(F.text)
 async def maybe_make_meme(message: Message, bot: Bot):
     trigger = message.text.strip().lower()
@@ -685,21 +718,23 @@ async def maybe_make_meme(message: Message, bot: Bot):
         await message.reply_audio(BufferedInputFile(audio_bytes, filename="tts.mp3"))
         return
 
+    if await _is_help_command(message, bot):
+        await message.reply(HELP_TEXT)
+        _record_usage(_sender_id(message))
+        return
+
     newspaper = False
     humiliate = False
     humiliate2 = False
     bottle = False
-    magic = False
-    narrow = False
     solder = False
     slap = False
     press = False
     cucumber = False
-    pump = False
+    cucumber_level = 3
     owner_limit_cmd = None
     theatre = trigger == THEATRE_TRIGGER
     raid = trigger == RAID_TRIGGER
-    rofl_kind = ROFL_TRIGGERS.get(trigger)
     whatsnew = trigger.rstrip(" ?!.") in WHATSNEW_TRIGGERS
     report = trigger.rstrip(" ?!.") in REPORT_TRIGGERS
     if report:
@@ -714,15 +749,9 @@ async def maybe_make_meme(message: Message, bot: Bot):
     elif theatre:
         render = render_meme
         dark = False
-    elif rofl_kind:
-        render = render_meme
-        dark = False
-    elif trigger in PUMP_TRIGGERS:
-        pump = True
-        render = render_meme
-        dark = False
-    elif trigger in CUCUMBER_TRIGGERS:
+    elif (cuke_match := CUCUMBER_RE.match(trigger)):
         cucumber = True
+        cucumber_level = int(cuke_match.group(1) or 3)
         render = render_meme
         dark = False
     elif trigger in PRESS_TRIGGERS:
@@ -735,14 +764,6 @@ async def maybe_make_meme(message: Message, bot: Bot):
         dark = False
     elif trigger in SLAP_TRIGGERS:
         slap = True
-        render = render_meme
-        dark = False
-    elif trigger in MAGIC_TRIGGERS:
-        magic = True
-        render = render_meme
-        dark = False
-    elif trigger in NARROW_TRIGGERS:
-        narrow = True
         render = render_meme
         dark = False
     elif trigger in BOTTLE_TRIGGERS:
@@ -893,30 +914,6 @@ async def maybe_make_meme(message: Message, bot: Bot):
         await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="slap.gif"))
         return
 
-    if magic:
-        display_name, author_id = author_display_name(message)
-        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
-        try:
-            gif_bytes = await asyncio.to_thread(render_magic_gif, display_name, avatar_bytes)
-        except Exception:
-            logging.exception("Failed to render magic gif")
-            await message.reply("Не получилось сделать гифку.")
-            return
-        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="magic.gif"))
-        return
-
-    if narrow:
-        display_name, author_id = author_display_name(message)
-        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
-        try:
-            gif_bytes = await asyncio.to_thread(render_narrowing_gif, display_name, avatar_bytes)
-        except Exception:
-            logging.exception("Failed to render narrowing gif")
-            await message.reply("Не получилось сделать гифку.")
-            return
-        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="narrowing.gif"))
-        return
-
     if press:
         display_name, author_id = author_display_name(message)
         avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
@@ -927,26 +924,6 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply("Не получилось сделать гифку.")
             return
         await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="press.gif"))
-        return
-
-    if pump:
-        if message.from_user:
-            sender_name = f"@{message.from_user.username}" if message.from_user.username else " ".join(p for p in [message.from_user.first_name, message.from_user.last_name] if p)
-            sender_id = message.from_user.id
-        elif message.sender_chat:
-            sender_name = message.sender_chat.title or "Групповой чат"
-            sender_id = message.sender_chat.id
-        else:
-            sender_name = "Неизвестный автор"
-            sender_id = None
-        avatar_bytes = await fetch_avatar(bot, sender_id) if sender_id else None
-        try:
-            gif_bytes = await asyncio.to_thread(render_pump_gif, sender_name, avatar_bytes)
-        except Exception:
-            logging.exception("Failed to render pump gif")
-            await message.reply("Не получилось сделать гифку.")
-            return
-        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="pump.gif"))
         return
 
     if cucumber:
@@ -963,7 +940,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
             sender_id = None
         sender_avatar = await fetch_avatar(bot, sender_id) if sender_id else None
         try:
-            gif_bytes = await asyncio.to_thread(render_cucumber_gif, display_name, quoted_avatar, sender_name, sender_avatar)
+            gif_bytes = await asyncio.to_thread(render_cucumber_gif, display_name, quoted_avatar, sender_name, sender_avatar, cucumber_level)
         except Exception:
             logging.exception("Failed to render cucumber gif")
             await message.reply("Не получилось сделать гифку.")
@@ -981,18 +958,6 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply("Не получилось сделать гифку.")
             return
         await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="bottle.gif"))
-        return
-
-    if rofl_kind:
-        display_name, author_id = author_display_name(message)
-        avatar_bytes = await fetch_avatar(bot, author_id) if author_id else None
-        try:
-            rofl_bytes = await asyncio.to_thread(render_rofl_image, rofl_kind, display_name, avatar_bytes)
-        except Exception:
-            logging.exception("Failed to render rofl image")
-            await message.reply("Не получилось сделать картинку.")
-            return
-        await message.reply_photo(BufferedInputFile(rofl_bytes.getvalue(), filename="rofl.png"))
         return
 
     if humiliate:
