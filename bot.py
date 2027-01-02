@@ -40,7 +40,6 @@ SOLDER_TRIGGERS = {"паяльник"}
 SLAP_TRIGGERS = {"шлепок", "шлёпок"}
 PRESS_TRIGGERS = {"пресс"}
 CUCUMBER_TRIGGERS = {"огурчик"}
-PUMP_TRIGGERS = {"насос"}
 WHATSNEW_TRIGGERS = {"что нового", "новости", "обновления"}
 REPORT_TRIGGERS = {"отчет", "отчёт", "статистика"}
 WHATS_NEW_TEXT = (
