@@ -54,6 +54,7 @@ WHATS_NEW_TEXT = (
     "• я гей — сообщение на экране театра с аватаркой автора.\n"
     "• «я гой я еврей я жид» — синяя звезда быстро крутится, аватарка автора медленно поднимается к центру.\n"
     "• Ответ боту обычным текстом — ласковый ИИ-ответ без мата; «найди ...» — с веб-поиском, картинкой — описание по картинке.\n"
+    "• В «скажи:» можно выбрать модель: s2.1 — быстрее и для угара, s3 — качественнее.\n"
     "• Владельцу: лимит+, лимит сброс, лимит — управление голосовыми лимитами озвучки.\n"
     "• Если спросят, какая ты ИИ, — Astra 6.3 от OpenAI."
 )
@@ -505,7 +506,9 @@ async def cmd_start(message: Message):
     )
 
 
-FISH_VOICE_ID = "48fea997fd8149ee9492ee687f9c456f"
+FISH_VOICE_ID = "7cc7d4d372fa4423ad0d2d9ed965864d"
+FISH_MODEL_FAST = "s2.1-pro-free"
+FISH_MODEL_QUALITY = "s3-pro-free"
 TTS_PER_DAY_LIMIT = 5
 TTS_COOLDOWN_SECONDS = 5 * 60
 _tts_usage: dict[int, dict] = {}
@@ -583,7 +586,7 @@ def _tts_remaining(user_id: int) -> int:
     return max(0, TTS_PER_DAY_LIMIT + _tts_bonus.get(user_id, 0) - count)
 
 
-async def _parse_tts_command(message: Message, bot: Bot) -> tuple[str, str | None] | None:
+async def _parse_tts_command(message: Message, bot: Bot) -> tuple[str, str | None, str | None] | None:
     raw = message.text.strip()
     if "скажи:" not in raw.lower():
         return None
@@ -607,13 +610,21 @@ async def _parse_tts_command(message: Message, bot: Bot) -> tuple[str, str | Non
     if link_match:
         voice_id = link_match.group(1)
         spoken = spoken[:link_match.start()].rstrip()
-    if len(spoken) >= 2 and spoken[0] in "\"«“" and spoken[-1] in "\"»”":
-        spoken = spoken[1:-1].strip()
+    model = None
+    for _ in range(2):
+        if len(spoken) >= 2 and spoken[0] in "\"«“" and spoken[-1] in "\"»”":
+            spoken = spoken[1:-1].strip()
+        model_match = re.match(r"^([sс](?:2[.\-]?1|3))(?=\s|$)\s*", spoken, flags=re.I)
+        if not model_match:
+            break
+        token = model_match.group(1).lower().replace("с", "s")
+        model = FISH_MODEL_FAST if token.startswith("s2") else FISH_MODEL_QUALITY
+        spoken = spoken[model_match.end():].strip()
     spoken = re.sub(r"^@\w+\s*", "", spoken)
-    return spoken, voice_id
+    return spoken, voice_id, model
 
 
-async def synthesize_fish_speech(text: str, voice_id: str | None = None) -> bytes | None:
+async def synthesize_fish_speech(text: str, voice_id: str | None = None, model: str | None = None) -> bytes | None:
     api_key = os.getenv("FISH_API_KEY")
     if not api_key:
         logging.warning("FISH_API_KEY not set, cannot synthesize speech")
@@ -630,7 +641,9 @@ async def synthesize_fish_speech(text: str, voice_id: str | None = None) -> byte
         "Content-Type": "application/json",
     }
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
-        for model in ("s3-pro-free", "s2.1-pro-free"):
+        chosen = model or FISH_MODEL_QUALITY
+        fallback = FISH_MODEL_FAST if chosen == FISH_MODEL_QUALITY else FISH_MODEL_QUALITY
+        for model in (chosen, fallback):
             try:
                 async with session.post("https://api.fish.audio/v1/tts", headers={**base_headers, "model": model}, json=payload) as resp:
                     if resp.status != 200:
@@ -663,7 +676,7 @@ HELP_TEXT = (
     ""
     "• я гей — сообщение на экране театра; рейд — фейковый краш сервера.\n"
     "• «я гой я еврей я жид» — синяя звезда быстро крутится, аватарка автора медленно поднимается к центру.\n"
-    "• скажи:текст — озвучка Fish Audio (в конце можно ссылку на голос).\n"
+    "• скажи:текст — озвучка Fish Audio (в конце можно ссылку на голос; «скажи:s2.1» — быстрая модель, «скажи:s3» — качественная).\n"
     "• Ответ боту обычным текстом — ласковый ИИ-ответ без мата; «найди ...» — с веб-поиском; картинка/гифка ответом боту — он её увидит.\n"
     "• что нового — последние обновления.\n"
     "• Владельцу: лимит+5, лимит сброс, лимит, отчет — голосовые лимиты озвучки и статистика.\n\n"
@@ -694,7 +707,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
     trigger = message.text.strip().lower()
     tts_parsed = await _parse_tts_command(message, bot)
     if tts_parsed is not None:
-        tts_text, tts_voice_id = tts_parsed
+        tts_text, tts_voice_id, tts_model = tts_parsed
         if not tts_text:
             await message.reply("Напиши текст после «скажи:». ")
             return
@@ -707,7 +720,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply(denied_msg)
             return
         try:
-            audio_bytes = await synthesize_fish_speech(tts_text, voice_id=tts_voice_id)
+            audio_bytes = await synthesize_fish_speech(tts_text, voice_id=tts_voice_id, model=tts_model)
         except Exception:
             logging.exception("Failed to synthesize fish speech")
             audio_bytes = None
