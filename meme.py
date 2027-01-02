@@ -735,6 +735,46 @@ def render_theatre_gif(display_name: str, avatar_bytes: bytes | None, message_te
     return out
 
 
+SPIN_STAR_TEMPLATE = os.path.join(BASE_DIR, "spin_star.png")
+
+
+def render_spin_star_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Blue star spins fast while the author's avatar slowly rises to the center."""
+    star_src = Image.open(SPIN_STAR_TEMPLATE).convert("RGBA")
+    size = 640
+    star_h = 500
+    star_w = round(star_src.width * star_h / star_src.height)
+    star = star_src.resize((star_w, star_h), Image.LANCZOS)
+    avatar_d = 190
+    avatar = _avatar_source(display_name, avatar_bytes, 256).resize((avatar_d, avatar_d), Image.LANCZOS)
+    mask = Image.new("L", (avatar_d, avatar_d), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, avatar_d - 1, avatar_d - 1], fill=255)
+    avatar.putalpha(ImageChops.multiply(avatar.split()[3], mask))
+    total_frames = 60
+    rise_frames = int(total_frames * 0.8)
+    frames = []
+    palette_source = None
+    for i in range(total_frames):
+        layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        layer.paste(star, ((size - star_w) // 2, (size - star_h) // 2), star)
+        rotated = layer.rotate(i * 20, resample=Image.BICUBIC)
+        frame = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+        frame.alpha_composite(rotated)
+        progress = min(1.0, i / rise_frames)
+        center_y = int(size + avatar_d // 2 - (size + avatar_d // 2 - size // 2) * progress)
+        frame.paste(avatar, (size // 2 - avatar_d // 2, center_y - avatar_d // 2), avatar)
+        rgb = frame.convert("RGB")
+        if palette_source is None:
+            palette_source = rgb.convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+            frames.append(palette_source)
+        else:
+            frames.append(rgb.quantize(colors=256, palette=palette_source))
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=40, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
+
 BOTTLE_TEMPLATE = os.path.join(BASE_DIR, "bottle.webp")
 
 
