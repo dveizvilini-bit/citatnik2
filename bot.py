@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart
-from aiogram.types import BufferedInputFile, Message
+from aiogram.types import BufferedInputFile, ChatJoinRequest, Message
 import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
@@ -527,7 +527,7 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «магия» — сначала фото, потом морда вылетает на весь экран. «сужение» — морда сжимается в маленькое фото. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «пресс» — аватарку расплющивает прессом. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «скажи:текст» — озвучка Fish Audio, в конце можно ссылку на голос. «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «магия» — сначала фото, потом морда вылетает на весь экран. «сужение» — морда сжимается в маленькое фото. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «пресс» — аватарку расплющивает прессом. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
@@ -535,7 +535,7 @@ FISH_VOICE_ID = "7cc7d4d372fa4423ad0d2d9ed965864d"
 _tts_used: dict[int, str] = {}
 
 
-async def _parse_tts_command(message: Message, bot: Bot) -> str | None:
+async def _parse_tts_command(message: Message, bot: Bot) -> tuple[str, str | None] | None:
     raw = message.text.strip()
     if "скажи:" not in raw.lower():
         return None
@@ -553,39 +553,65 @@ async def _parse_tts_command(message: Message, bot: Bot) -> str | None:
     match = re.match(r"^скажи:(.*)$", body, flags=re.I | re.S)
     if not match:
         return None
-    spoken = re.sub(r"^@\w+\s*", "", match.group(1).strip())
-    return spoken
+    spoken = match.group(1).strip()
+    voice_id = None
+    link_match = re.search(r"https?://fish\.audio/m/([A-Za-z0-9_-]+)\s*$", spoken)
+    if link_match:
+        voice_id = link_match.group(1)
+        spoken = spoken[:link_match.start()].rstrip()
+    if len(spoken) >= 2 and spoken[0] in "\"«“" and spoken[-1] in "\"»”":
+        spoken = spoken[1:-1].strip()
+    spoken = re.sub(r"^@\w+\s*", "", spoken)
+    return spoken, voice_id
 
 
-async def synthesize_fish_speech(text: str) -> bytes | None:
+async def synthesize_fish_speech(text: str, voice_id: str | None = None) -> bytes | None:
     api_key = os.getenv("FISH_API_KEY")
     if not api_key:
         logging.warning("FISH_API_KEY not set, cannot synthesize speech")
         return None
     payload = {
         "text": text,
-        "reference_id": FISH_VOICE_ID,
+        "reference_id": voice_id or FISH_VOICE_ID,
         "format": "mp3",
         "mp3_bitrate": 128,
         "normalize": True,
     }
-    headers = {
+    base_headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
-        "model": "s2.1-pro-free",
     }
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
-        async with session.post("https://api.fish.audio/v1/tts", headers=headers, json=payload) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"Fish Audio HTTP {resp.status}: {(await resp.text())[:200]}")
-            return await resp.read()
+        for model in ("s3-pro-free", "s2.1-pro-free"):
+            try:
+                async with session.post("https://api.fish.audio/v1/tts", headers={**base_headers, "model": model}, json=payload) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f"Fish Audio HTTP {resp.status}: {(await resp.text())[:200]}")
+                    audio = await resp.read()
+                    logging.info("Fish TTS used model=%s voice=%s", model, voice_id or FISH_VOICE_ID)
+                    return audio
+            except Exception:
+                logging.warning("Fish TTS model %s failed", model, exc_info=True)
+    return None
+
+
+@router.chat_join_request()
+async def maybe_approve_owner_join(update: ChatJoinRequest, bot: Bot):
+    if not OWNER_ID or update.from_user is None or update.from_user.id != OWNER_ID:
+        return
+    try:
+        await bot.approve_chat_join_request(chat_id=update.chat.id, user_id=update.from_user.id)
+        logging.info("Approved join request from owner %s to chat %s", update.from_user.id, update.chat.id)
+    except Exception:
+        logging.warning("Failed to approve owner join request to chat %s", update.chat.id, exc_info=True)
 
 
 @router.message(F.text)
 async def maybe_make_meme(message: Message, bot: Bot):
     trigger = message.text.strip().lower()
-    tts_text = await _parse_tts_command(message, bot)
-    if tts_text is not None:
+    tts_parsed = await _parse_tts_command(message, bot)
+    if tts_parsed is not None:
+        tts_text, tts_voice_id = tts_parsed
         if not tts_text:
             await message.reply("Напиши текст после «скажи:». ")
             return
@@ -593,18 +619,18 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply("Максимум 500 символов.")
             return
         tts_user_id = _sender_id(message)
-        if tts_user_id is not None and _tts_used.get(tts_user_id) == _today_key():
+        if tts_user_id is not None and tts_user_id != OWNER_ID and _tts_used.get(tts_user_id) == _today_key():
             await message.reply("Лимит исчерпан: одно озвучивание в день.")
             return
         try:
-            audio_bytes = await synthesize_fish_speech(tts_text)
+            audio_bytes = await synthesize_fish_speech(tts_text, voice_id=tts_voice_id)
         except Exception:
             logging.exception("Failed to synthesize fish speech")
             audio_bytes = None
         if not audio_bytes:
             await message.reply("Не получилось озвучить.")
             return
-        if tts_user_id is not None:
+        if tts_user_id is not None and tts_user_id != OWNER_ID:
             _tts_used[tts_user_id] = _today_key()
         _record_usage(tts_user_id)
         await message.reply_audio(BufferedInputFile(audio_bytes, filename="tts.mp3"))
