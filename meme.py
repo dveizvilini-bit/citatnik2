@@ -1179,3 +1179,92 @@ def render_press_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesI
     out.seek(0)
     return out
 
+
+def _draw_bike_pump(frame, hose_end):
+    d = ImageDraw.Draw(frame)
+    pump_x0, pump_x1 = 590, 638
+    # hose from pump top to the avatar's right edge (quadratic bezier, sampled)
+    x0, y0 = pump_x0 + 10, 185
+    x1, y1 = hose_end
+    cx, cy = 565, 135
+    pts = []
+    for k in range(21):
+        t = k / 20
+        px = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t ** 2 * x1
+        py = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t ** 2 * y1
+        pts.append((px, py))
+    d.line(pts, fill=(35, 35, 40), width=13, joint="curve")
+    # barrel
+    d.rounded_rectangle([pump_x0, 175, pump_x1, 565], radius=18, fill=(40, 120, 220), outline=(35, 60, 110), width=3)
+    d.line([(pump_x0 + 12, 200), (pump_x0 + 12, 540)], fill=(130, 200, 255), width=6)
+    # piston rod + T-handle
+    d.rectangle([606, 120, 622, 180], fill=(170, 175, 182), outline=(90, 95, 102))
+    d.rounded_rectangle([552, 96, 676, 128], radius=14, fill=(35, 35, 40))
+    # base
+    d.rectangle([548, 560, 680, 592], fill=(52, 56, 62))
+    d.rectangle([548, 560, 680, 570], fill=(120, 126, 134))
+
+
+def render_pump_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO:
+    """Replier's avatar inflates from a bike pump and bursts (star flash + smoke)."""
+    size = 720
+    center_x, center_y = 330, 360
+    bottom = 600
+    source = _avatar_source(display_name, avatar_bytes, 512).convert("RGB")
+
+    rgb_frames = []
+    durations = []
+    for i in range(20):
+        frame = Image.new("RGB", (size, size), (255, 255, 255))
+        if i < 14:
+            grow = (i / 13) ** 1.5 if i > 0 else 0.0
+            aw = round(240 + 280 * grow)
+            ah = aw
+            wobble = int(6 * math.sin(i * 1.7)) if i > 3 else 0
+            aw += wobble
+            ax = center_x - aw // 2
+            ay = bottom - ah
+            avatar_img = source.resize((aw, ah), Image.LANCZOS)
+            frame.paste(avatar_img, (ax, ay))
+            _draw_bike_pump(frame, (ax + aw, center_y))
+            d = ImageDraw.Draw(frame)
+            d.rectangle([ax, ay, ax + aw - 1, ay + ah - 1], outline=(40, 40, 40), width=3)
+            durations.append(80)
+        elif i < 16:
+            _draw_bike_pump(frame, (center_x + 180, center_y))
+            d = ImageDraw.Draw(frame)
+            cx, cy = center_x, center_y
+            pts = []
+            for k in range(24):
+                ang = math.pi * k / 12
+                r = 270 if k % 2 == 0 else 170
+                pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+            d.polygon(pts, fill=(255, 200, 40), outline=(255, 100, 0))
+            rng = random.Random(42)
+            for _ in range(12):
+                fx = cx + rng.randint(-260, 260)
+                fy = cy + rng.randint(-240, 240)
+                s = rng.randint(10, 28)
+                d.rectangle([fx, fy, fx + s, fy + s], fill=rng.choice([(255, 140, 40), (90, 90, 90), (210, 210, 210)]))
+            font = load_font("bold", 84)
+            text = "БУМ!"
+            tw = d.textlength(text, font=font)
+            d.text(((size - tw) / 2, cy - 42), text, font=font, fill=(220, 30, 30), stroke_width=4, stroke_fill=(255, 255, 255))
+            durations.append(120)
+        else:
+            _draw_bike_pump(frame, (center_x + 180, center_y))
+            overlay = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            od = ImageDraw.Draw(overlay)
+            for dx, dy, r in ((-70, 20, 62), (30, -25, 78), (95, 35, 52), (-10, 70, 58)):
+                od.ellipse([center_x + dx - r, center_y + dy - r, center_x + dx + r, center_y + dy + r], fill=(170, 170, 170, 170))
+            frame = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+            durations.append(140)
+        rgb_frames.append(frame)
+
+    palette_source = rgb_frames[14].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+    frames = [f.quantize(colors=256, palette=palette_source) for f in rgb_frames]
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
