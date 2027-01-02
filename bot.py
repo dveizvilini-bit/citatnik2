@@ -505,7 +505,7 @@ async def cmd_start(message: Message):
     )
 
 
-FISH_VOICE_ID = "7cc7d4d372fa4423ad0d2d9ed965864d"
+FISH_VOICE_ID = "de9f162cc96e4f108872033cba1693d7"
 TTS_PER_DAY_LIMIT = 5
 TTS_COOLDOWN_SECONDS = 5 * 60
 _tts_usage: dict[int, dict] = {}
