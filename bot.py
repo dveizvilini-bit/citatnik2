@@ -21,7 +21,7 @@ import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
 
-from meme import render_bottle_gif, render_humiliation_gif, render_magic_gif, render_meme, render_narrowing_gif, render_press_gif, render_pump_gif, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
+from meme import render_bottle_gif, render_humiliation_gif, render_magic_gif, render_meme, render_narrowing_gif, render_press_gif, render_pump_gif, render_cucumber_gif, render_meme_animated, render_meme_dark, render_meme_newspaper, render_rofl_image, render_slap_gif, render_solder_gif, render_theatre_gif
 
 load_dotenv()
 
@@ -41,6 +41,7 @@ NARROW_TRIGGERS = {"сужение"}
 SOLDER_TRIGGERS = {"паяльник"}
 SLAP_TRIGGERS = {"шлепок", "шлёпок"}
 PRESS_TRIGGERS = {"пресс"}
+CUCUMBER_TRIGGERS = {"огурчик"}
 PUMP_TRIGGERS = {"насос"}
 WHATSNEW_TRIGGERS = {"что нового", "новости", "обновления"}
 REPORT_TRIGGERS = {"отчет", "отчёт", "статистика"}
@@ -528,12 +529,62 @@ async def cmd_start(message: Message):
         "Привет! Ответь мне «ц» на чужое текстовое сообщение — "
         "и я сделаю мем-картинку: цитата, аватар автора и его @юзернейм. "
         "Ответ «ц2» — тёмный вариант: аватарка слева, текст справа на чёрном фоне. "
-        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «скажи:текст» — озвучка Fish Audio, в конце можно ссылку на голос. «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «магия» — сначала фото, потом морда вылетает на весь экран. «сужение» — морда сжимается в маленькое фото. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «пресс» — аватарку расплющивает прессом. «насос» — аватарку ответившего надувает и взрывает. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
+        "Можно отвечать на фото, стикер, гифку или кружок — текст для них не обязателен. Напиши «я гей» — бот покажет это на сцене театра. «рейд» — фейковый краш сервера и пять сообщений «Вас рейдят». «скажи:текст» — озвучка Fish Audio, в конце можно ссылку на голос. «что нового» — список обновлений бота. «бутылка» — аватарка автора прыгает на бутылке. «магия» — сначала фото, потом морда вылетает на весь экран. «сужение» — морда сжимается в маленькое фото. «паяльник» — ответивший прижигает автора, «шлепок» — рука шлёпает аватарку снизу. «пресс» — аватарку расплющивает прессом. «огурчик» — аватарка прыгает на огурчике, ответивший перевёрнут снизу. «насос» — аватарку ответившего надувает и взрывает. «ц4» — газетный вариант. «унизить» — случайная гифка с аватаркой автора вместо морды кота. «унизить 2» — случайно баня или пацан, без текста. «клоун», «котик», «сигма», «плакса» и «няша» — смешные картинки с аватаркой."
     )
 
 
 FISH_VOICE_ID = "7cc7d4d372fa4423ad0d2d9ed965864d"
-_tts_used: dict[int, str] = {}
+TTS_PER_DAY_LIMIT = 5
+TTS_COOLDOWN_SECONDS = 5 * 60
+_tts_usage: dict[int, dict] = {}
+
+
+def _tts_denied_message(user_id: int, kind: str) -> str:
+    entry = _tts_usage.setdefault(user_id, {"date": _today_key(), "count": 0, "last_ts": 0.0, "denied": 0})
+    entry["denied"] += 1
+    n = entry["denied"]
+    if kind == "daily":
+        phrases = [
+            "Лимит на сегодня исчерпан: 5 озвучек, б-бака. Завтра!",
+            "Я же сказала — всё, лимит кончился!",
+            "Ты издеваешься? Жди завтра, приставучий!",
+            "Нет. Нет и нет. Завтра, глупый!",
+        ]
+        return phrases[min(n - 1, len(phrases) - 1)]
+    remaining = max(1, int((entry["last_ts"] + TTS_COOLDOWN_SECONDS - time.monotonic() + 59) // 60))
+    phrases = [
+        f"Подожди ещё {remaining} мин, б-бака!",
+        f"Я же сказала: ещё {remaining} мин! Не приставай!",
+        f"Ты глухой? Жди {remaining} мин и не ной!",
+        f"Хватит долбиться! Следующая озвучка через {remaining} мин!",
+    ]
+    return phrases[min(n - 1, len(phrases) - 1)]
+
+
+def _tts_limit_denied(user_id: int | None) -> str | None:
+    if user_id is None or user_id == OWNER_ID:
+        return None
+    today = _today_key()
+    entry = _tts_usage.setdefault(user_id, {"date": today, "count": 0, "last_ts": 0.0, "denied": 0})
+    if entry["date"] != today:
+        entry.update(date=today, count=0, last_ts=0.0, denied=0)
+    if entry["count"] >= TTS_PER_DAY_LIMIT:
+        return _tts_denied_message(user_id, "daily")
+    if entry["last_ts"] and time.monotonic() - entry["last_ts"] < TTS_COOLDOWN_SECONDS:
+        return _tts_denied_message(user_id, "cooldown")
+    return None
+
+
+def _record_tts_success(user_id: int | None):
+    if user_id is None or user_id == OWNER_ID:
+        return
+    today = _today_key()
+    entry = _tts_usage.setdefault(user_id, {"date": today, "count": 0, "last_ts": 0.0, "denied": 0})
+    if entry["date"] != today:
+        entry.update(date=today, count=0, last_ts=0.0, denied=0)
+    entry["count"] += 1
+    entry["last_ts"] = time.monotonic()
+    entry["denied"] = 0
 
 
 async def _parse_tts_command(message: Message, bot: Bot) -> tuple[str, str | None] | None:
@@ -620,8 +671,9 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply("Максимум 500 символов.")
             return
         tts_user_id = _sender_id(message)
-        if tts_user_id is not None and tts_user_id != OWNER_ID and _tts_used.get(tts_user_id) == _today_key():
-            await message.reply("Лимит исчерпан: одно озвучивание в день.")
+        denied_msg = _tts_limit_denied(tts_user_id)
+        if denied_msg is not None:
+            await message.reply(denied_msg)
             return
         try:
             audio_bytes = await synthesize_fish_speech(tts_text, voice_id=tts_voice_id)
@@ -631,8 +683,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
         if not audio_bytes:
             await message.reply("Не получилось озвучить.")
             return
-        if tts_user_id is not None and tts_user_id != OWNER_ID:
-            _tts_used[tts_user_id] = _today_key()
+        _record_tts_success(tts_user_id)
         _record_usage(tts_user_id)
         await message.reply_audio(BufferedInputFile(audio_bytes, filename="tts.mp3"))
         return
@@ -646,6 +697,7 @@ async def maybe_make_meme(message: Message, bot: Bot):
     solder = False
     slap = False
     press = False
+    cucumber = False
     pump = False
     owner_limit_cmd = None
     theatre = trigger == THEATRE_TRIGGER
@@ -670,6 +722,10 @@ async def maybe_make_meme(message: Message, bot: Bot):
         dark = False
     elif trigger in PUMP_TRIGGERS:
         pump = True
+        render = render_meme
+        dark = False
+    elif trigger in CUCUMBER_TRIGGERS:
+        cucumber = True
         render = render_meme
         dark = False
     elif trigger in PRESS_TRIGGERS:
@@ -894,6 +950,28 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply("Не получилось сделать гифку.")
             return
         await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="pump.gif"))
+        return
+
+    if cucumber:
+        display_name, author_id = author_display_name(message)
+        quoted_avatar = await fetch_avatar(bot, author_id) if author_id else None
+        if message.from_user:
+            sender_name = f"@{message.from_user.username}" if message.from_user.username else " ".join(p for p in [message.from_user.first_name, message.from_user.last_name] if p)
+            sender_id = message.from_user.id
+        elif message.sender_chat:
+            sender_name = message.sender_chat.title or "Групповой чат"
+            sender_id = message.sender_chat.id
+        else:
+            sender_name = "Неизвестный автор"
+            sender_id = None
+        sender_avatar = await fetch_avatar(bot, sender_id) if sender_id else None
+        try:
+            gif_bytes = await asyncio.to_thread(render_cucumber_gif, display_name, quoted_avatar, sender_name, sender_avatar)
+        except Exception:
+            logging.exception("Failed to render cucumber gif")
+            await message.reply("Не получилось сделать гифку.")
+            return
+        await message.reply_animation(BufferedInputFile(gif_bytes.getvalue(), filename="cucumber.gif"))
         return
 
     if bottle:

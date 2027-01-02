@@ -1268,3 +1268,66 @@ def render_pump_gif(display_name: str, avatar_bytes: bytes | None) -> io.BytesIO
     out.seek(0)
     return out
 
+
+CUCUMBER_TEMPLATE = os.path.join(BASE_DIR, "cucumber.png")
+
+
+def render_cucumber_gif(quoted_display: str, quoted_avatar: bytes | None, sender_display: str, sender_avatar: bytes | None) -> io.BytesIO:
+    """Огурчик: quoted author's avatar bounces on top of a cucumber; the replier's
+    avatar hangs upside down (180°) underneath it. Cartoon sandwich, no text."""
+    size = 800
+    cucumber_src = Image.open(CUCUMBER_TEMPLATE).convert("RGBA")
+    bbox = cucumber_src.split()[3].getbbox()
+    if bbox:
+        cucumber_src = cucumber_src.crop(bbox)
+    cucumber_src = cucumber_src.transpose(Image.Transpose.ROTATE_90)
+    cuc_h = 300
+    cuc_w = round(cuc_h * cucumber_src.width / cucumber_src.height)
+    cucumber = cucumber_src.resize((cuc_w, cuc_h), Image.LANCZOS)
+    cuc_x = (size - cuc_w) // 2
+    cuc_y = 300
+
+    top_src = _avatar_source(quoted_display, quoted_avatar, 512)
+    bottom_src = _avatar_source(sender_display, sender_avatar, 512)
+    top_size = 220
+    bottom_size = 220
+    top_bottom_base = cuc_y + 45
+    bottom_center_y = cuc_y + cuc_h + bottom_size // 2 - 45
+
+    rgb_frames = []
+    durations = []
+    for i in range(20):
+        t = i / 19
+        hop = abs(math.sin(math.pi * t * 2))
+        squeeze = 1 - hop
+        top_h = round(top_size * (1 - 0.18 * squeeze))
+        top_w = round(top_size * (1 + 0.12 * squeeze))
+        top_bottom = top_bottom_base - int(45 * hop)
+        top_x = size // 2 - top_w // 2
+        top_y = top_bottom - top_h
+
+        bot_h = round(bottom_size * (1 - 0.10 * squeeze))
+        bot_w = round(bottom_size * (1 + 0.08 * squeeze))
+        angle = 180 + (int(4 * math.sin(i * 1.9)) if squeeze > 0.7 else 0)
+        bottom_img = _cover_color_image(bottom_src.convert("RGB"), bot_w, bot_h).convert("RGBA")
+        bottom_img = bottom_img.rotate(angle, resample=Image.BICUBIC, expand=False)
+        jitter_x = int(5 * math.sin(i * 2.3)) if squeeze > 0.7 else 0
+        bot_x = size // 2 - bot_w // 2 + jitter_x
+        bot_y = bottom_center_y - bot_h // 2
+
+        frame = Image.new("RGB", (size, size), (255, 255, 255))
+        cuc_shift_y = cuc_y + int(10 * squeeze)
+        frame.paste(cucumber, (cuc_x, cuc_shift_y), cucumber)
+        frame.paste(bottom_img, (bot_x, bot_y), bottom_img)
+        top_img = _cover_color_image(top_src.convert("RGB"), top_w, top_h).convert("RGBA")
+        frame.paste(top_img, (top_x, top_y))
+        rgb_frames.append(frame)
+        durations.append(80)
+
+    palette_source = rgb_frames[10].convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+    frames = [f.quantize(colors=256, palette=palette_source) for f in rgb_frames]
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+    out.seek(0)
+    return out
+
