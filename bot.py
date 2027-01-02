@@ -1,5 +1,7 @@
 import asyncio
 import base64
+import hashlib
+import hmac
 import html as html_lib
 import io
 import json
@@ -12,12 +14,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart
-from aiogram.types import BufferedInputFile, CallbackQuery, ChatJoinRequest, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, ChatJoinRequest, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
@@ -369,18 +372,61 @@ def _sender_id(message: Message) -> int | None:
     return None
 
 
+IDEAS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ideas.json")
+IDEAS_APP_URL = os.getenv("IDEAS_APP_URL", "https://citatnik2.onrender.com/ideas")
+
+
+def _load_ideas() -> list:
+    try:
+        with open(IDEAS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return data
+    except Exception:
+        pass
+    return []
+
+
+_ideas_data: list = _load_ideas()
+
+
+def _save_ideas():
+    try:
+        tmp_path = IDEAS_PATH + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(_ideas_data, f)
+        os.replace(tmp_path, IDEAS_PATH)
+    except Exception:
+        logging.warning("failed to save ideas", exc_info=True)
+
+
+def _store_idea(user_id: int | None, author: str, idea_text: str):
+    _ideas_data.append({"id": uuid.uuid4().hex[:8], "ts": time.time(), "user_id": user_id, "author": author, "text": idea_text[:2000]})
+    if len(_ideas_data) > 500:
+        del _ideas_data[:len(_ideas_data) - 500]
+    _save_ideas()
+
+
+def _ideas_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📥 Открыть идеи", web_app=WebAppInfo(url=IDEAS_APP_URL))]])
+
+
 async def _forward_idea(bot: Bot, message: Message, idea_text: str) -> bool:
     if not OWNER_ID:
         return False
     if message.from_user:
         user = message.from_user
         who = f"@{user.username}" if user.username else f"{user.first_name} (id {user.id})"
+        author_id = user.id
     elif message.sender_chat:
         who = message.sender_chat.title or "Групповой чат"
+        author_id = message.sender_chat.id
     else:
         who = "Неизвестный"
+        author_id = None
+    _store_idea(author_id, who, idea_text)
     try:
-        await bot.send_message(OWNER_ID, f"Новая идея от {who}:\n{idea_text[:2000]}")
+        await bot.send_message(OWNER_ID, f"Новая идея от {who}:\n{idea_text[:2000]}", reply_markup=_ideas_keyboard())
         return True
     except Exception:
         logging.exception("Failed to forward idea")
@@ -727,9 +773,8 @@ async def synthesize_fish_speech(text: str, voice_id: str | None = None, model: 
         "Content-Type": "application/json",
     }
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60)) as session:
-        chosen = model or FISH_MODEL_QUALITY
-        fallback = FISH_MODEL_FAST if chosen == FISH_MODEL_QUALITY else FISH_MODEL_QUALITY
-        for model in (chosen, fallback):
+        models = (model,) if model else (FISH_MODEL_QUALITY, FISH_MODEL_FAST)
+        for model in models:
             try:
                 async with session.post("https://api.fish.audio/v1/tts", headers={**base_headers, "model": model}, json=payload) as resp:
                     if resp.status != 200:
@@ -739,6 +784,21 @@ async def synthesize_fish_speech(text: str, voice_id: str | None = None, model: 
                     return audio
             except Exception:
                 logging.warning("Fish TTS model %s failed", model, exc_info=True)
+    return None
+
+
+async def _mp3_to_ogg(mp3_bytes: bytes) -> bytes | None:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1", "-c:a", "libopus", "-b:a", "64k", "-f", "ogg", "pipe:1",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        out, _err = await proc.communicate(mp3_bytes)
+        if proc.returncode == 0 and out.startswith(b"OggS"):
+            return out
+        logging.warning("ffmpeg mp3->ogg failed rc=%s", proc.returncode)
+    except Exception:
+        logging.warning("ffmpeg mp3->ogg unavailable", exc_info=True)
     return None
 
 
@@ -768,12 +828,21 @@ async def _deliver_tts(callback: CallbackQuery, bot: Bot, pending: dict, model: 
         return
     _record_tts_success(pending["user_id"])
     _record_usage(pending["user_id"])
-    await bot.send_audio(
-        chat_id=pending["chat_id"],
-        audio=BufferedInputFile(audio_bytes, filename="tts.mp3"),
-        reply_to_message_id=pending["message_id"],
-        message_thread_id=pending["thread_id"],
-    )
+    ogg_bytes = await _mp3_to_ogg(audio_bytes)
+    if ogg_bytes:
+        await bot.send_voice(
+            chat_id=pending["chat_id"],
+            voice=BufferedInputFile(ogg_bytes, filename="voice.ogg"),
+            reply_to_message_id=pending["message_id"],
+            message_thread_id=pending["thread_id"],
+        )
+    else:
+        await bot.send_audio(
+            chat_id=pending["chat_id"],
+            audio=BufferedInputFile(audio_bytes, filename="tts.mp3"),
+            reply_to_message_id=pending["message_id"],
+            message_thread_id=pending["thread_id"],
+        )
     if callback.message is not None:
         try:
             await callback.message.edit_text(done_text)
@@ -897,6 +966,10 @@ async def maybe_make_meme(message: Message, bot: Bot):
     if _bot_ban_active(sender_id):
         await message.reply("Ты неугодный. С ботом тебе общаться нельзя.")
         return
+    if trigger == "идеи":
+        if sender_id == OWNER_ID:
+            await message.reply("Идеи пользователей — тут:", reply_markup=_ideas_keyboard())
+        return
     pending_idea = _pending_ideas.get(sender_id) if sender_id is not None else None
     if pending_idea is not None and message.chat.id == pending_idea["chat_id"]:
         if time.monotonic() - pending_idea["ts"] > 300:
@@ -987,7 +1060,11 @@ async def maybe_make_meme(message: Message, bot: Bot):
             return
         _record_tts_success(tts_user_id)
         _record_usage(tts_user_id)
-        await message.reply_audio(BufferedInputFile(audio_bytes, filename="tts.mp3"))
+        ogg_bytes = await _mp3_to_ogg(audio_bytes)
+        if ogg_bytes:
+            await message.reply_voice(BufferedInputFile(ogg_bytes, filename="voice.ogg"))
+        else:
+            await message.reply_audio(BufferedInputFile(audio_bytes, filename="tts.mp3"))
         return
 
     if await _is_help_command(message, bot):
@@ -1484,9 +1561,106 @@ async def maybe_media_ai_reply(message: Message, bot: Bot):
     _record_usage(_sender_id(message))
 
 
+def _validate_webapp_init_data(init_data: str) -> dict | None:
+    try:
+        fields = {k: v[0] for k, v in urllib.parse.parse_qs(init_data).items()}
+        received_hash = fields.pop("hash", "")
+        if not received_hash or not TOKEN:
+            return None
+        check_string = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
+        secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+        expected = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, received_hash):
+            return None
+        user = json.loads(fields.get("user", "{}"))
+        return user if isinstance(user, dict) else None
+    except Exception:
+        return None
+
+
+IDEAS_APP_HTML = '''<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Идеи</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: var(--tg-theme-bg-color, #17212b); color: var(--tg-theme-text-color, #fff); }
+h2 { margin: 4px 0 14px; font-size: 20px; }
+.card { background: var(--tg-theme-secondary-bg-color, #232e3c); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; }
+.meta { font-size: 12px; opacity: .65; margin-bottom: 6px; }
+.text { white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.45; }
+#list { font-size: 15px; }
+</style>
+</head>
+<body>
+<h2>Идеи пользователей <span id="count"></span></h2>
+<div id="list">Загрузка…</div>
+<script>
+var tg = window.Telegram ? window.Telegram.WebApp : null;
+if (tg) { tg.ready(); tg.expand(); }
+var listEl = document.getElementById('list');
+var countEl = document.getElementById('count');
+function fmtDate(ts) {
+  try { return new Date(ts * 1000).toLocaleString('ru-RU'); } catch (e) { return ''; }
+}
+function render(items) {
+  listEl.textContent = '';
+  countEl.textContent = items.length ? '(' + items.length + ')' : '';
+  if (!items.length) { listEl.textContent = 'Пока пусто. Идеи от «идеябот» появятся здесь.'; return; }
+  items.forEach(function (idea) {
+    var card = document.createElement('div');
+    card.className = 'card';
+    var meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = (idea.author || 'Неизвестный') + ' · ' + fmtDate(idea.ts || 0);
+    var text = document.createElement('div');
+    text.className = 'text';
+    text.textContent = idea.text || '';
+    card.appendChild(meta);
+    card.appendChild(text);
+    listEl.appendChild(card);
+  });
+}
+fetch('/api/ideas', {
+  method: 'POST',
+  headers: {'Content-Type': 'application/json'},
+  body: JSON.stringify({initData: tg ? tg.initData : ''})
+}).then(function (r) {
+  return r.json().then(function (data) {
+    if (!r.ok) { throw new Error(data.error || 'ошибка доступа'); }
+    render(data.ideas || []);
+  });
+}).catch(function (e) {
+  listEl.textContent = 'Не получилось загрузить идеи: ' + e.message + '. Открой приложение кнопкой из бота.';
+});
+</script>
+</body>
+</html>'''
+
+
+async def _ideas_app_page(request: web.Request):
+    return web.Response(text=IDEAS_APP_HTML, content_type="text/html")
+
+
+async def _ideas_app_data(request: web.Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    user = _validate_webapp_init_data(str(body.get("initData", "")))
+    if not user or user.get("id") != OWNER_ID:
+        return web.json_response({"error": "unauthorized"}, status=403)
+    return web.json_response({"ideas": list(reversed(_ideas_data))})
+
+
 async def health_server(port: int):
     app = web.Application()
     app.router.add_get("/", lambda request: web.Response(text="ok"))
+    app.router.add_get("/ideas", _ideas_app_page)
+    app.router.add_post("/api/ideas", _ideas_app_data)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", port).start()
