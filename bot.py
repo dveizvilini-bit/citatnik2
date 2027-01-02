@@ -12,11 +12,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import CommandStart
-from aiogram.types import BufferedInputFile, ChatJoinRequest, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, ChatJoinRequest, InlineKeyboardButton, InlineKeyboardMarkup, Message
 import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
@@ -54,7 +55,7 @@ WHATS_NEW_TEXT = (
     "• я гей — сообщение на экране театра с аватаркой автора.\n"
     "• «я гой я еврей я жид» — синяя звезда быстро крутится, аватарка автора медленно поднимается к центру.\n"
     "• Ответ боту обычным текстом — ласковый ИИ-ответ без мата; «найди ...» — с веб-поиском, картинкой — описание по картинке.\n"
-    "• В «скажи:» можно выбрать модель: s2.1 — быстрее и для угара, s3 — качественнее.\n"
+    "• В «скажи:» бот пришлёт кнопки выбора модели: s2.1 — быстрее и для угара, s3 — качественнее (или приставкой сразу).\n"
     "• Владельцу: лимит+, лимит сброс, лимит — управление голосовыми лимитами озвучки.\n"
     "• Если спросят, какая ты ИИ, — Astra 6.3 от OpenAI."
 )
@@ -506,13 +507,14 @@ async def cmd_start(message: Message):
     )
 
 
-FISH_VOICE_ID = "7cc7d4d372fa4423ad0d2d9ed965864d"
+FISH_VOICE_ID = "48fea997fd8149ee9492ee687f9c456f"
 FISH_MODEL_FAST = "s2.1-pro-free"
 FISH_MODEL_QUALITY = "s3-pro-free"
 TTS_PER_DAY_LIMIT = 5
 TTS_COOLDOWN_SECONDS = 5 * 60
 _tts_usage: dict[int, dict] = {}
 _tts_bonus: dict[int, int] = {}
+_pending_tts: dict[str, dict] = {}
 
 
 def _today_key() -> str:
@@ -656,6 +658,52 @@ async def synthesize_fish_speech(text: str, voice_id: str | None = None, model: 
     return None
 
 
+@router.callback_query(F.data.startswith("ttsmodel:"))
+async def on_tts_model_choice(callback: CallbackQuery, bot: Bot):
+    parts = callback.data.split(":")
+    if len(parts) != 3:
+        await callback.answer("Что-то сломалось, напиши «скажи:» заново.", show_alert=True)
+        return
+    _, nonce, kind = parts
+    pending = _pending_tts.get(nonce)
+    if pending is None:
+        await callback.answer("Запрос устарел, напиши «скажи:» заново.", show_alert=True)
+        return
+    if callback.from_user is not None and pending["user_id"] is not None and callback.from_user.id != pending["user_id"]:
+        await callback.answer("Это не твой запрос озвучки.", show_alert=True)
+        return
+    _pending_tts.pop(nonce, None)
+    model = FISH_MODEL_FAST if kind == "fast" else FISH_MODEL_QUALITY
+    label = "s2.1 — быстрая" if kind == "fast" else "s3 — качественная"
+    denied_msg = _tts_limit_denied(pending["user_id"])
+    if denied_msg is not None:
+        await callback.answer(denied_msg, show_alert=True)
+        return
+    await callback.answer(f"Модель: {label}")
+    try:
+        audio_bytes = await synthesize_fish_speech(pending["text"], voice_id=pending["voice_id"], model=model)
+    except Exception:
+        logging.exception("Failed to synthesize fish speech")
+        audio_bytes = None
+    if not audio_bytes:
+        await callback.answer("Не получилось озвучить.", show_alert=True)
+        return
+    _record_tts_success(pending["user_id"])
+    _record_usage(pending["user_id"])
+    await bot.send_audio(
+        chat_id=pending["chat_id"],
+        audio=BufferedInputFile(audio_bytes, filename="tts.mp3"),
+        reply_to_message_id=pending["message_id"],
+        message_thread_id=pending["thread_id"],
+    )
+    if callback.message is not None:
+        try:
+            await callback.message.edit_text(f"Озвучка ({label})")
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            logging.warning("Failed to update tts choice message", exc_info=True)
+
+
 @router.chat_join_request()
 async def maybe_approve_owner_join(update: ChatJoinRequest, bot: Bot):
     if not OWNER_ID or update.from_user is None or update.from_user.id != OWNER_ID:
@@ -676,7 +724,7 @@ HELP_TEXT = (
     ""
     "• я гей — сообщение на экране театра; рейд — фейковый краш сервера.\n"
     "• «я гой я еврей я жид» — синяя звезда быстро крутится, аватарка автора медленно поднимается к центру.\n"
-    "• скажи:текст — озвучка Fish Audio (в конце можно ссылку на голос; «скажи:s2.1» — быстрая модель, «скажи:s3» — качественная).\n"
+    "• скажи:текст — озвучка Fish Audio: бот пришлёт кнопки «s2.1 — быстро» / «s3 — качественно» (или сразу «скажи:s2.1 текст» / «скажи:s3 текст»); в конце можно ссылку на голос.\n"
     "• Ответ боту обычным текстом — ласковый ИИ-ответ без мата; «найди ...» — с веб-поиском; картинка/гифка ответом боту — он её увидит.\n"
     "• что нового — последние обновления.\n"
     "• Владельцу: лимит+5, лимит сброс, лимит, отчет — голосовые лимиты озвучки и статистика.\n\n"
@@ -718,6 +766,27 @@ async def maybe_make_meme(message: Message, bot: Bot):
         denied_msg = _tts_limit_denied(tts_user_id)
         if denied_msg is not None:
             await message.reply(denied_msg)
+            return
+        if tts_model is None:
+            now = time.monotonic()
+            for old_nonce, old in list(_pending_tts.items()):
+                if now - old["ts"] > 600:
+                    _pending_tts.pop(old_nonce, None)
+            nonce = uuid.uuid4().hex[:12]
+            _pending_tts[nonce] = {
+                "text": tts_text,
+                "voice_id": tts_voice_id,
+                "user_id": tts_user_id,
+                "chat_id": message.chat.id,
+                "message_id": message.message_id,
+                "thread_id": getattr(message, "message_thread_id", None),
+                "ts": now,
+            }
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="⚡ s2.1 — быстро", callback_data=f"ttsmodel:{nonce}:fast"),
+                InlineKeyboardButton(text="🎧 s3 — качественно", callback_data=f"ttsmodel:{nonce}:quality"),
+            ]])
+            await message.reply("Выбери модель озвучки:", reply_markup=keyboard)
             return
         try:
             audio_bytes = await synthesize_fish_speech(tts_text, voice_id=tts_voice_id, model=tts_model)
