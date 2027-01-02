@@ -240,6 +240,66 @@ DERE_PHRASES = [
 ]
 
 
+STATS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stats.json")
+
+
+def _load_stats() -> dict:
+    try:
+        with open(STATS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("days"), dict):
+            return data
+    except Exception:
+        pass
+    return {"days": {}}
+
+
+_stats_data = _load_stats()
+
+
+def _save_stats():
+    try:
+        tmp_path = STATS_PATH + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(_stats_data, f)
+        os.replace(tmp_path, STATS_PATH)
+    except Exception:
+        logging.warning("failed to save stats", exc_info=True)
+
+
+def _record_usage(user_id: int | None):
+    day = _stats_data["days"].setdefault(_today_key(), {"count": 0, "users": []})
+    day["count"] += 1
+    if user_id is not None and user_id not in day["users"]:
+        day["users"].append(user_id)
+    _save_stats()
+
+
+def _usage_report() -> str:
+    today = _today_key()
+    month = today[:7]
+    year = today[:4]
+
+    def agg(match):
+        count = 0
+        users = set()
+        for day_key, day in _stats_data["days"].items():
+            if match(day_key):
+                count += int(day.get("count", 0))
+                users.update(day.get("users", []))
+        return count, len(users)
+
+    day_count, day_users = agg(lambda d: d == today)
+    month_count, month_users = agg(lambda d: d.startswith(month))
+    year_count, year_users = agg(lambda d: d.startswith(year))
+    return (
+        "Отчёт по боту:\n"
+        f"Сегодня ({today}): {day_count} исп., {day_users} чел.\n"
+        f"Этот месяц: {month_count} исп., {month_users} чел.\n"
+        f"Этот год: {year_count} исп., {year_users} чел."
+    )
+
+
 def _sender_id(message: Message) -> int | None:
     if message.from_user:
         return message.from_user.id
@@ -791,6 +851,12 @@ async def maybe_make_meme(message: Message, bot: Bot):
             await message.reply(f"{target_name}: без лимитов (владелец).")
         else:
             await message.reply(f"{target_name}: озвучек осталось {_tts_remaining(target_id)}, кулдаун разговора: {_ai_cooldown_remaining(target_id)} сек.")
+        return
+
+    if report:
+        if not (message.from_user and OWNER_ID and message.from_user.id == OWNER_ID):
+            return
+        await message.reply(_usage_report())
         return
 
     if whatsnew:
